@@ -1,0 +1,17 @@
+# superseded raster encodings — the viewer reads data3d/*.png now.
+# They may still be sitting in the working tree; keep them out of the repo.
+data3d/*.gz
+data3d/*.bin
+
+# local scratch
+*.pyc
+__pycache__/
+.tmp/
+.DS_Store
+Thumbs.db
+_local_backup/
+
+# browser QA and generated high-resolution tile packages
+.playwright-cli/
+output/
+regions/*/tiles/
