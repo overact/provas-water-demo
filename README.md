@@ -15,3 +15,5 @@ Previous work: [3D flood depth map demo](https://overact.github.io/3D-flood-dept
 Data: Copernicus Sentinel-2; Geoscience Australia / NSW DEMs; BOM and MHL gauge records;
 world basemap Sentinel-2 cloudless 2024 by EOX (CC BY-NC-SA 4.0); place names © OpenStreetMap
 contributors and Natural Earth. Built with three.js and CesiumJS.
+
+Licence: code MIT; ProVaS outputs CC BY 4.0; third-party data under its own terms — see [DATA_LICENSE.md](DATA_LICENSE.md).
