@@ -34,7 +34,7 @@ const fmt = (v) => (v == null || !Number.isFinite(v) ? '—' : v.toFixed(2));
 const fmtDate = (d) => new Date(t(d)).toLocaleDateString('en-AU', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
 
 export function createTimeline({ mount, manifest, meta, truth, initialDate, onDate, thumbUrl = null, onHover = null,
-                                thumbRotate = 0 }) {
+                                thumbRotate = 0, levelToggle = null }) {
   const lakes = manifest.series.lakes;
   const labels = manifest.series.lakeLabels || {};
   const dates = meta.dates.map((d) => d.date);
@@ -63,7 +63,21 @@ export function createTimeline({ mount, manifest, meta, truth, initialDate, onDa
   const metricSel = el('select', 'fv-tl-select');
   for (const [id, m] of Object.entries(METRICS)) { const o = el('option', null, m.label); o.value = id; metricSel.appendChild(o); }
   lakeSel.setAttribute('aria-label', 'Lake'); metricSel.setAttribute('aria-label', 'Quantity');
-  head.append(dateLbl, nav, lakeSel, metricSel);
+  // small screens: the chart starts collapsed (date controls, readout and slider stay); a toggle opens it
+  const chartToggle = el('button', 'fv-btn fv-tl-charttoggle', 'Chart');
+  chartToggle.type = 'button';
+  chartToggle.setAttribute('aria-expanded', 'false');
+  head.append(dateLbl, nav, lakeSel, metricSel, chartToggle);
+  // optional: a button that shows / hides the Δ water-level scrubber (levelToggle: { get(), set(on) })
+  if (levelToggle) {
+    const lv = el('button', 'fv-btn fv-tl-leveltoggle', 'Water level');
+    lv.type = 'button';
+    lv.title = 'Show the water-level slider';
+    const sync = () => lv.setAttribute('aria-pressed', String(levelToggle.get()));
+    lv.addEventListener('click', () => { levelToggle.set(!levelToggle.get()); sync(); });
+    sync();
+    head.appendChild(lv);
+  }
 
   const chartBox = el('div', 'fv-tl-chart');
   const chart = svg('svg', { role: 'img', 'aria-label': 'Time series: ProVaS estimates with 90% CI and gauge truth' });
@@ -80,6 +94,15 @@ export function createTimeline({ mount, manifest, meta, truth, initialDate, onDa
     + '<span class="fv-tl-hint">Hover a date for its satellite image</span>';
   root.append(head, chartBox, slider, readout, legend, tip);
   mount.prepend(root);
+  const small = typeof matchMedia === 'function' && matchMedia('(max-width: 760px)').matches;
+  const setChart = (open) => {
+    root.classList.toggle('fv-tl--nochart', !open);
+    chartToggle.setAttribute('aria-expanded', String(open));
+    chartToggle.textContent = open ? 'Hide chart' : 'Chart';
+    if (open) requestAnimationFrame(() => draw());
+  };
+  setChart(!small);
+  chartToggle.addEventListener('click', () => setChart(root.classList.contains('fv-tl--nochart')));
 
   // ---- data access -----------------------------------------------------------------------
   function estimate(d) {

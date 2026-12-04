@@ -1858,5 +1858,10 @@ export function createUI(opts = {}) {
     zones: { tl: zoneTL, tr: zoneTR, bl: zoneBL, br: zoneBR, bc: zoneBC },
     /** 'map' (globe / Australia: navigation only) or 'scene' (inside a region). */
     setMode(mode) { root.classList.toggle('fv-mode-map', mode === 'map'); },
+    /** Show / hide the Δ water-level scrubber card (series regions start with it hidden). */
+    setScrubVisible(on) { scrub.hidden = !on; },
+    /** true while a pointer is holding the water-level slider (a drag in progress) */
+    get scrubbing() { return scrubbing; },
+    get scrubVisible() { return !scrub.hidden; },
   };
 }

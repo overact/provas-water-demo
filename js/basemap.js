@@ -84,7 +84,9 @@ export async function createBasemap({ meta, onStatus = () => {} }) {
     scene.globe.depthTestAgainstTerrain = false;
     scene.globe.maximumScreenSpaceError = config.maximumScreenSpaceError;
     scene.globe.tileCacheSize = config.tileCacheSize;
-    scene.globe.preloadAncestors = false;
+    // coarse ancestor tiles first: the whole map appears at once (blurry) and sharpens, instead of
+    // a few sharp tiles scattered over an empty globe that fill in one by one
+    scene.globe.preloadAncestors = true;
     scene.globe.preloadSiblings = false;
     scene.globe.loadingDescendantLimit = 8;
     const host = new URL(config.url);
@@ -100,6 +102,7 @@ export async function createBasemap({ meta, onStatus = () => {} }) {
     });
     const baseLayer = scene.imageryLayers.addImageryProvider(provider);
     let groundY = 0;     // three.js world height of the map plane (see main.js groundDatum)
+    let cameraChanged = false;           // did the last sync() move the map camera?
     // Always shown: OSM data is on screen in every view (labels on the map, roads and
     // waterways in the scene), whichever imagery layers happen to be visible.
     if (config.staticCreditHtml) widget.creditDisplay.addStaticCredit(new C.Credit(config.staticCreditHtml, true));
@@ -155,7 +158,8 @@ export async function createBasemap({ meta, onStatus = () => {} }) {
         if (!visible || failed) return;
         camera.updateMatrixWorld();
         const signature = camera.matrixWorld.elements.join(',') + '|' + camera.projectionMatrix.elements.join(',');
-        if (signature === lastCamera) return;
+        cameraChanged = signature !== lastCamera;
+        if (!cameraChanged) return;
         lastCamera = signature;
         cameraUpdates++;
         const m = camera.matrixWorld.elements;
@@ -188,6 +192,7 @@ export async function createBasemap({ meta, onStatus = () => {} }) {
       },
       /** Put the map plane at this three.js height (the local terrain's edge), not at y = 0. */
       sceneAlpha: Number.isFinite(config.sceneAlpha) ? config.sceneAlpha : 1,
+      get cameraChanged() { return cameraChanged; },
       /** The local frame moved to another region (in-page region switch): new origin (cx, cy). */
       setExtent(extent) { meta = { ...meta, extent }; lastCamera = ''; scene.requestRender(); },
       setGround(y) {

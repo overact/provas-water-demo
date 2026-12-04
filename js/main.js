@@ -164,7 +164,16 @@ function autoTune(dt) {
   }
 }
 
-function applyTunedQuality(tier, label) {
+/**
+ * A quality change rebuilds the meshes, resizes the render targets and compiles shaders: a stall
+ * of hundreds of ms. Never during interaction (a slider drag, a camera move, a flight): the
+ * tuner's decision waits until the user has been idle for TUNE_APPLY_IDLE_S (see animate()).
+ */
+const TUNE_APPLY_IDLE_S = 2;
+let pendingTune = null;
+function applyTunedQuality(tier, label) { pendingTune = { tier, label }; }
+
+function commitTunedQuality(tier, label) {
   tuneApplying = true;
   onChange('quality', tier);
   tuneApplying = false;
@@ -236,6 +245,7 @@ let regionReady = false;            // false while a region is being swapped in 
 let regionToken = 0;                // bumped on every teardown; late async results check it
 let gaugePins = null;               // water-level gauge pins (regions with manifest.gauges)
 let contextPending = false;         // context layers deferred until the scene is first seen
+let lastFloodRecolour = 0;
 let prefetch = null;                // { id, promise, progress, label }: next region loading during the flight
 const detailMask = { tDetailMask: { value: null }, uUseDetailMask: { value: 0 } };
 let registry = null, regionPicker = null, timeline = null, imageryFrame = null, imageryFloat = null;
@@ -883,13 +893,18 @@ const SETTLE_S = 0.4;
 function settled(now = performance.now() / 1000) { return now - lastMotion > SETTLE_S; }
 const afterLanding = [];                       // jobs waiting for settled() (run one per frame)
 function whenSettled(fn) { afterLanding.push(fn); }
-for (const ev of ['pointerdown', 'pointermove', 'wheel', 'keydown', 'touchstart']) addEventListener(ev, noteActivity, { passive: true });
+for (const ev of ['pointerdown', 'pointermove', 'wheel', 'keydown', 'touchstart', 'input']) addEventListener(ev, noteActivity, { passive: true });
 
 function animate() {
   const now = performance.now() / 1000;
   if (flight || tour || switching || pendingSwitch) lastMotion = now;
   if (flight || tour || switching || (timeline && timeline.playing)) lastActivity = now;
   if (afterLanding.length && settled(now)) afterLanding.shift()();
+  if (pendingTune && now - lastActivity > TUNE_APPLY_IDLE_S && settled(now)) {
+    const { tier, label } = pendingTune;
+    pendingTune = null;
+    commitTunedQuality(tier, label);
+  }
   if (now - lastActivity > IDLE_AFTER) {
     idleSkip = !idleSkip;
     if (idleSkip) return;                      // every other frame; lastT keeps the true interval
@@ -945,7 +960,11 @@ function render() {
       const k = THREE.MathUtils.smoothstep(distance, 120000, 250000);
       basemap.setAlpha(basemap.sceneAlpha + (1 - basemap.sceneAlpha) * k);   // data/basemap.json sceneAlpha
     }
-    basemap.sync(camera); basemap.render();
+    basemap.sync(camera);
+    // While the water-level slider is being dragged the camera is still and the map is only the
+    // backdrop: hold back its tile processing (which compiles surface shaders as tiles arrive), so
+    // every frame goes to the water. A camera change still renders; the map catches up on release.
+    if (!(ui && ui.scrubbing) || basemap.cameraChanged) basemap.render();
   }
   updateRegionPicker(mapVisible && camera.position.distanceTo(controls.target) > 250000);
   const mode = mapVisible && camera.position.distanceTo(controls.target) > 250000 ? 'map' : 'scene';
@@ -983,9 +1002,16 @@ function render() {
   renderer.setClearColor(0x000000, mapVisible ? 0 : 1);
   // Slider events can arrive several times before a frame. Only the latest
   // offset needs a context recolour, including when exporting a screenshot.
+  // buildings / roads recolour (~5 ms): every frame normally; while a pointer is dragging the
+  // water-level slider, at most ~15 times a second (the water itself follows every frame), and
+  // exactly once more as soon as the drag ends
   if (contextFloodDirty && contextLayers) {
-    contextLayers.updateFloodState(dataset, state);
-    contextFloodDirty = false;
+    const tNow = performance.now();
+    if (!(ui.scrubbing && tNow - lastFloodRecolour < 66)) {
+      contextLayers.updateFloodState(dataset, state);
+      contextFloodDirty = false;
+      lastFloodRecolour = tNow;
+    }
   }
   if (waterMat) {
     waterMat.uniforms.uCameraNear.value = camera.near;
@@ -1436,10 +1462,12 @@ async function initSeries() {
     const d0 = dataset.date || m.series.default;
     imageryFrame.show(d0, framedImageUrl(d0), { full: dateImageryUrl(m, d0) });
   }
+  ui.setScrubVisible(false);       // storage series: the date is the control; the water-level scenario is opt-in
   const thumbUrl = m.series.files.thumb ? (d) => dateBaseUrl(m, d) + m.series.files.thumb + (m.assetQuery || '') : null;
   timeline = createTimeline({ mount: ui.zones.bc, manifest: m, meta: dataset.meta, truth,
                               initialDate: m.series.default, onDate: showDate,
-                              thumbUrl, thumbRotate: turn });
+                              thumbUrl, thumbRotate: turn,
+                              levelToggle: { get: () => ui.scrubVisible, set: (on) => ui.setScrubVisible(on) } });
 }
 
 /**

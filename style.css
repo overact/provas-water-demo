@@ -2439,6 +2439,7 @@ canvas.fv-canvas { z-index: 1; }
   .fv-tl-legend { flex-wrap: wrap; gap: 4px 10px; }
   .fv-tl-hint { display: none; }
   .fv-tl-tip { display: none !important; }
+  .fv-ui .fv-timeline .fv-tl-charttoggle { display: inline-block !important; flex: 0 0 auto; padding: 3px 10px; font-size: 11px; }
   .fv-gauge-card { width: auto; }
 }
 
@@ -2446,3 +2447,17 @@ canvas.fv-canvas { z-index: 1; }
 .fv-ui > .fv-zone, .fv-ui > .fv-floating, .fv-ui > .fv-map-tools, .fv-ui > .fv-gauges { transition: opacity .35s ease; }
 .fv-ui.fv-ui--cinema > :not(.fv-status):not(.fv-overlay) { opacity: 0 !important; pointer-events: none !important; }
 
+/* timeline chart toggle (shown on small screens only, see the media block above) */
+.fv-ui .fv-timeline .fv-tl-charttoggle { display: none; }
+.fv-tl--nochart .fv-tl-chart, .fv-tl--nochart .fv-tl-legend { display: none; }
+.fv-tl-leveltoggle { flex: 0 0 auto; padding: 3px 10px; font-size: 11px; }
+.fv-tl-leveltoggle[aria-pressed="true"] { border-color: var(--fv-accent); color: #fff; }
+.fv-ui .fv-scrub[hidden] { display: none !important; }
+
+
+/* Bottom-drawer layout (same breakpoint as the drawer itself): the timeline fills the drawer's
+   width like the water-level card does, instead of the desktop min(760px, 100vw - 32px). */
+@media (max-width: 820px), (pointer: coarse) and (max-width: 860px) {
+  .fv-ui .fv-zone--bc:has(.fv-timeline) { width: auto; max-width: none; }
+  .fv-ui .fv-timeline { width: auto; box-sizing: border-box; }
+}

@@ -41,7 +41,10 @@ export function createDetailTiles(o) {
   const T = D.tile, S = T + 2, F = D.factor;
   const NX = D.grid.nx, NY = D.grid.ny;
   const cellX = grid.EW / NX, cellZ = grid.EH / NY;
-  const opts = { showKm: 7, hideKm: 9, maxTiles: 28, concurrency: 4, ...(o.opts || {}) };
+  // budget: 5 m detail only matters close up; tiles off screen are neither loaded nor drawn
+  const opts = { showKm: 5.5, hideKm: 7, maxTiles: 20, concurrency: 4, ...(o.opts || {}) };
+  const frustum = new THREE.Frustum(), pv = new THREE.Matrix4(), box = new THREE.Box3();
+  const halfX = (S / 2) * cellX, halfZ = (S / 2) * cellZ;
   const base = new URL(D.base, o.manifest.baseUrl).href;
   const ext = D.ext || 'png';
   const q = o.manifest.assetQuery || '';          // export build id (cache-busting)                     // lossless WebP or PNG, read the same way (canvas)
@@ -144,7 +147,7 @@ export function createDetailTiles(o) {
     }));
     water.position.set(t.cx, 0, t.cz);
     water.layers.set(o.waterLayer);
-    water.frustumCulled = false;
+    water.frustumCulled = true;                  // its geometry carries a generous vertical bound
     water.renderOrder = 10;
     return { ground, water, tex };
   }
@@ -174,14 +177,21 @@ export function createDetailTiles(o) {
     if (now - last < 200) return;
     last = now;
     camLocal.copy(camera.position);
+    camera.updateMatrixWorld();
+    pv.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+    frustum.setFromProjectionMatrix(pv);
+    const yTop = (meta.elev.max + 10) * 40;       // generous: covers any exaggeration in use
     const want = [];
     for (const t of tiles.values()) {
       // ground distance in km, with the camera height counting fully (a tile below a high camera
       // is far away); vertical exaggeration is ignored here on purpose (heights are ~0-300 m)
       const d = Math.hypot(camLocal.x - t.cx, camLocal.y, camLocal.z - t.cz) / 1000;
       t.dist = d;
-      if (enabled && d < opts.showKm) want.push(t);
-      else if (t.shown && (!enabled || d > opts.hideKm)) show(t, false);
+      box.min.set(t.cx - halfX, meta.elev.min * 40 - 100, t.cz - halfZ);
+      box.max.set(t.cx + halfX, yTop, t.cz + halfZ);
+      const inView = frustum.intersectsBox(box);
+      if (enabled && inView && d < opts.showKm) want.push(t);
+      else if (t.shown && (!enabled || !inView || d > opts.hideKm)) show(t, false);
     }
     want.sort((a, b) => a.dist - b.dist);
     for (const t of want.slice(0, opts.maxTiles)) {

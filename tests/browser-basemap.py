@@ -71,7 +71,7 @@ with sync_playwright() as p:
     budget = page.evaluate("__fv.basemap.debug")
     assert budget["maximumLevel"] == CONFIG["maximumLevel"] and budget["minimumLevel"] == CONFIG["minimumLevel"]
     assert budget["tileCacheSize"] == CONFIG["tileCacheSize"] and budget["maximumRequestsPerServer"] == CONFIG["maximumRequestsPerServer"]
-    assert not budget["preloadAncestors"] and not budget["preloadSiblings"]
+    assert budget["preloadAncestors"] and not budget["preloadSiblings"]   # coarse-first, no sibling preloading
     assert not any("api.cesium.com" in u or "/terrain/" in u for u in requests), requests
     before = page.evaluate(ALIGNMENT)
     assert max(before) < 0.1, before
