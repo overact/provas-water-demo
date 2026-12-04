@@ -1,5 +1,7 @@
 # ProVaS 3D water-depth demo
 
+**Live demo: https://overact.github.io/provas-water-demo/**
+
 An interactive 3D demo of water-depth estimation from satellite imagery and terrain with **ProVaS**:
 a flood event (Kempsey, March 2021) and storage time series for Australian lakes and reservoirs
 (Menindee Lakes, Lake George, Burrendong Dam). Pick a region on the Australia map.
