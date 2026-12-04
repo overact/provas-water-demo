@@ -14,9 +14,9 @@
  * Example (after downloading the three files to a temporary directory):
  *
  *   node --max-old-space-size=2048 tools/fetch_gba_buildings.mjs \
- *     --odbl C:\\temp\\e150_s30_e155_s35-odbl.geojson \
- *     --polygon C:\\temp\\e150_s30_e155_s35-polygon.geojson \
- *     --attributes C:\\temp\\e150_s30_e155_s35.json
+ *     --odbl path/to/e150_s30_e155_s35-odbl.geojson \
+ *     --polygon path/to/e150_s30_e155_s35-polygon.geojson \
+ *     --attributes path/to/e150_s30_e155_s35.json
  *
  * Official release URLs:
  *   https://huggingface.co/datasets/zhu-xlab/GBA.ODbLPolygon

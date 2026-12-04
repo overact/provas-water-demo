@@ -1,8 +1,3 @@
-# superseded raster encodings — the viewer reads data3d/*.png now.
-# They may still be sitting in the working tree; keep them out of the repo.
-data3d/*.gz
-data3d/*.bin
-
 # local scratch
 *.pyc
 __pycache__/
@@ -15,3 +10,9 @@ _local_backup/
 .playwright-cli/
 output/
 regions/*/tiles/
+
+# never publish: local test captures, editor / OS files, environment files
+tests/output/
+*.log
+.env
+.env.*

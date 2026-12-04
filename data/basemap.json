@@ -1,12 +1,16 @@
 {
-  "name": "OpenStreetMap",
-  "url": "https://tile.openstreetmap.org/{z}/{x}/{y}.png",
-  "creditHtml": "© <a href=\"https://www.openstreetmap.org/copyright\" target=\"_blank\" rel=\"noopener\">OpenStreetMap contributors</a>",
-  "exportCredit": "© OpenStreetMap contributors · CesiumJS",
-  "policyUrl": "https://operations.osmfoundation.org/policies/tiles/",
+  "name": "Sentinel-2 cloudless 2024",
+  "url": "https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless-2024_3857/default/g/{z}/{y}/{x}.jpg",
+  "creditHtml": "<a href=\"https://s2maps.eu\" target=\"_blank\" rel=\"noopener\">Sentinel-2 cloudless</a> by EOX (modified Copernicus Sentinel data 2024)",
+  "exportCredit": "Sentinel-2 cloudless 2024 by EOX (modified Copernicus Sentinel data) \u00b7 labels \u00a9 OpenStreetMap contributors \u00b7 CesiumJS",
+  "policyUrl": "https://s2maps.eu",
   "minimumLevel": 0,
-  "maximumLevel": 18,
-  "tileCacheSize": 48,
+  "maximumLevel": 15,
+  "overlays": [],
+  "tileCacheSize": 160,
   "maximumRequestsPerServer": 6,
-  "maximumScreenSpaceError": 4
+  "maximumScreenSpaceError": 1.5,
+  "sceneAlpha": 0.7,
+  "staticCreditHtml": "\u00a9 <a href=\"https://www.openstreetmap.org/copyright\" target=\"_blank\" rel=\"noopener\">OpenStreetMap contributors</a>",
+  "licence": "Sentinel-2 cloudless 2024: CC BY-NC-SA 4.0 (non-commercial)"
 }

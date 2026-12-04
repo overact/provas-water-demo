@@ -7,9 +7,9 @@ import tarfile
 from pathlib import Path
 from urllib.request import urlopen
 
-VERSION = "1.145.0"
+VERSION = "1.148.1"
 URL = f"https://registry.npmjs.org/cesium/-/cesium-{VERSION}.tgz"
-INTEGRITY = "6Azix8b5LPpoVSx8XQ6zPztpluJVmq+CEO3W2rOWxtc6bri6Nc9MvCYhKmTW1LAEwfisV7yzNgfulCXw9842+g=="
+INTEGRITY = "Lvx3l9KRI6QiPf8E/lkL869a/JzfjOVNeTEtmaqPsOo2Z2jXKets8LrsASCP5D9NgiFa0MCKKOQYGSgbRzWN3g=="
 ROOT = Path(__file__).resolve().parents[1] / "vendor/cesium"
 
 

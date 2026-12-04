@@ -389,7 +389,8 @@ body > canvas {
    side, and below ~1024 the max-width takes over before the zones can touch. */
 .fv-zone--bc {
   left: 50%;
-  bottom: calc(var(--fv-space-4) + var(--fv-safe-b));
+  /* Clear the basemap attribution line (fixed, 4 px + 18 px tall at the bottom edge). */
+  bottom: calc(max(var(--fv-space-4), 28px) + var(--fv-safe-b));
   transform: translateX(-50%);
   width: min(520px, 42vw);
   min-width: 300px;
@@ -1228,11 +1229,20 @@ canvas.fv-canvas { z-index: 1; }
 .fv-map-tools { position: absolute; top: 14px; left: 50%; transform: translateX(-50%); pointer-events: auto; }
 .fv-map-actions { display: flex; justify-content: center; gap: 6px; }
 .fv-map-actions .fv-btn[aria-pressed="true"] { border-color: var(--fv-accent); }
+.fv-map-actions .fv-region-btn[aria-current="true"] { color: #fff; box-shadow: inset 0 -2px 0 var(--fv-accent); }
 .fv-map-status { max-width: 340px; margin-top: 5px; padding: 3px 8px; font-size: 11px; text-align: center; color: var(--fv-ink); background: var(--fv-scrim); border-radius: 4px; }
 .fv-map-status[data-status="error"] { color: #ffd18a; }
 .fv-map-status[hidden] { display: none; }
-.fv-scene-locator { position: absolute; transform: translate(-100%, -100%); pointer-events: auto; border: 1px solid #a6d9ff; border-radius: 5px; padding: 7px 10px; background: #173a56; color: #fff; font: 12px var(--fv-sans); cursor: pointer; }
-.fv-scene-locator::after { content: ''; position: absolute; right: -4px; bottom: -4px; width: 8px; height: 8px; border-radius: 50%; background: #a6d9ff; }
+.fv-scene-locator { position: absolute; transform: translate(-50%, -50%); pointer-events: auto; width: 24px; height: 24px; padding: 0;
+  border: 1.5px solid #a6d9ff; border-radius: 50%; background: rgba(23, 58, 86, .92); color: #a6d9ff; cursor: pointer;
+  display: grid; place-items: center; box-shadow: 0 1px 6px rgba(0, 0, 0, .5); }
+.fv-scene-locator:hover, .fv-scene-locator:focus-visible { transform: translate(-50%, -50%) scale(1.15); outline: none; }
+.fv-loc-icon { display: grid; place-items: center; width: 14px; height: 14px; }
+.fv-loc-icon svg { width: 14px; height: 14px; fill: currentColor; stroke: currentColor; }
+.fv-loc-tip { position: absolute; bottom: calc(100% + 6px); left: 50%; transform: translateX(-50%); padding: 3px 7px; border-radius: 4px;
+  background: rgba(6, 14, 22, .92); color: #fff; font: 11.5px var(--fv-sans); white-space: nowrap; pointer-events: none;
+  opacity: 0; transition: opacity .12s; }
+.fv-scene-locator:hover .fv-loc-tip, .fv-scene-locator:focus-visible .fv-loc-tip { opacity: 1; }
 .fv-scene-locator[hidden] { display: none; }
 .fv-basemap-credits { position: fixed; z-index: 25; bottom: calc(4px + env(safe-area-inset-bottom, 0px)); right: calc(8px + env(safe-area-inset-right, 0px)); max-width: calc(100vw - 16px); padding: 2px 5px; border-radius: 3px; background: rgba(255,255,255,.9); font: 10px/14px system-ui, sans-serif; }
 .fv-basemap-credits .cesium-widget-credits { display: flex; align-items: center; gap: 5px; position: static; padding: 0; color: #17212a; text-shadow: none; }
@@ -1458,7 +1468,7 @@ canvas.fv-canvas { z-index: 1; }
   white-space: nowrap;
 }
 
-/* Δ = 0 is the published HOTA baseline — it gets the accent. */
+/* Δ = 0 is the ProVaS estimate — it gets the accent. */
 .fv-scrub-tick--zero,
 .fv-ui .fv-scrub-tick--zero {
   color: var(--fv-accent);
@@ -1506,6 +1516,8 @@ canvas.fv-canvas { z-index: 1; }
 }
 
 .fv-status--on { opacity: 1; }
+.fv-status-bar { display: block; width: 220px; max-width: 100%; height: 3px; margin: 4px 0 1px; border-radius: 2px; background: rgba(255, 255, 255, .14); overflow: hidden; }
+.fv-status-fill { display: block; height: 100%; background: var(--fv-accent); transition: width .2s linear; }
 
 /* ============================================================================
    12. Loading overlay + progress bar
@@ -2301,3 +2313,136 @@ canvas.fv-canvas { z-index: 1; }
 
   @page { margin: 0; }
 }
+
+/* ---- map labels (js/map-labels.js): DOM text over the basemap, sharp at any zoom ---- */
+.fv-maplabels { position: fixed; inset: 0; z-index: 2; pointer-events: none; overflow: hidden; }
+.fv-maplabels[hidden] { display: none; }
+.fv-ml { position: absolute; left: 0; top: 0; white-space: nowrap; will-change: transform;
+  font-family: "Inter", "Segoe UI", system-ui, sans-serif; color: #fff; line-height: 1.15;
+  text-shadow: 0 0 2px rgba(6, 14, 22, .95), 0 0 4px rgba(6, 14, 22, .8), 0 1px 3px rgba(6, 14, 22, .7); }
+.fv-ml--country { font-size: 13px; font-weight: 650; letter-spacing: .14em; color: #fbf7ee; }
+.fv-ml--state { font-size: 11.5px; font-weight: 600; letter-spacing: .12em; color: rgba(247, 244, 236, .88); }
+.fv-ml--sea { font-size: 13px; font-style: italic; font-weight: 450; letter-spacing: .1em; color: #b9d6f2; }
+.fv-ml--place { font-size: 12.5px; font-weight: 520; padding-left: 9px; }
+.fv-ml--place::before { content: ""; position: absolute; left: 0; top: 50%; width: 5px; height: 5px; margin-top: -2.5px;
+  border-radius: 50%; background: #fff; box-shadow: 0 0 0 1.5px rgba(6, 14, 22, .85); }
+.fv-ml--major { font-size: 13.5px; font-weight: 650; }
+
+/* ---- series timeline (js/series/timeline.js) ---- */
+.fv-timeline { position: relative; width: min(760px, calc(100vw - 32px)); margin-bottom: 8px; padding: 10px 12px 8px; pointer-events: auto; }
+.fv-zone--bc:has(.fv-timeline) { width: min(760px, calc(100vw - 32px)); max-width: none; }
+.fv-tl-head { display: flex; align-items: center; gap: 8px; margin-bottom: 4px; }
+.fv-tl-date { font-weight: 650; font-size: 15px; letter-spacing: .01em; min-width: 118px; }
+.fv-tl-nav { display: flex; gap: 4px; }
+.fv-tl-nav .fv-btn { min-width: 28px; padding: 2px 8px; }
+.fv-tl-select { margin-left: auto; background: rgba(10, 20, 30, .6); color: var(--fv-ink, #e8eef4); border: 1px solid rgba(255,255,255,.18); border-radius: 5px; padding: 3px 6px; font: 12px var(--fv-sans); }
+.fv-tl-select + .fv-tl-select { margin-left: 0; }
+.fv-tl-chart { position: relative; height: 132px; }
+.fv-tl-chart svg { display: block; width: 100%; height: 132px; cursor: pointer; }
+.fv-tl-axis text { fill: rgba(232, 238, 244, .62); font: 10px var(--fv-sans); }
+.fv-tl-unit { fill: rgba(232, 238, 244, .8) !important; }
+.fv-tl-grid { stroke: rgba(255, 255, 255, .08); stroke-width: 1; }
+.fv-tl-truth { fill: none; stroke: #f1e9d2; stroke-width: 1.3; stroke-opacity: .85; }
+.fv-tl-ci { stroke: #6cb8ff; stroke-width: 1.4; stroke-opacity: .8; }
+.fv-tl-pt { fill: #6cb8ff; stroke: #0b1620; stroke-width: .8; }
+.fv-tl-pt--on { fill: #ffffff; stroke: #6cb8ff; stroke-width: 2; }
+.fv-tl-empty { fill: rgba(232, 238, 244, .6); font: 12px var(--fv-sans); }
+.fv-tl-tip { position: absolute; bottom: 0; width: 250px; padding: 6px; border-radius: 6px; background: rgba(6, 14, 22, .92); border: 1px solid rgba(255, 255, 255, .14); box-shadow: 0 6px 18px rgba(0, 0, 0, .45); font: 11px var(--fv-sans); line-height: 1.35; pointer-events: none; z-index: 5; }
+.fv-tl-tip-head { font-weight: 650; margin-bottom: 4px; }
+.fv-tl-tip-img { display: block; width: 100%; aspect-ratio: 1 / 1; object-fit: cover; border-radius: 3px; background: #0b1620; margin-bottom: 5px; }
+.fv-tl-tip-est { white-space: pre-line; color: #9fd0ff; font-family: var(--fv-mono, ui-monospace, monospace); }
+.fv-tl-tip-gauge { color: #f1e9d2; margin-top: 2px; }
+.fv-tl-tip[data-side="above"] { bottom: calc(100% + 8px); }
+.fv-tl-hint { margin-left: auto; font-style: italic; }
+.fv-tl-range { width: 100%; margin: 4px 0 2px; }
+.fv-tl-readout { display: flex; justify-content: space-between; gap: 12px; font: 12px var(--fv-mono, ui-monospace, monospace); color: rgba(232, 238, 244, .9); }
+.fv-tl-truth-val { color: #f1e9d2; text-align: right; }
+.fv-tl-legend { display: flex; gap: 14px; margin-top: 4px; font: 10.5px var(--fv-sans); color: rgba(232, 238, 244, .62); }
+.fv-tl-k { display: inline-block; width: 12px; height: 8px; margin-right: 5px; vertical-align: middle; border-radius: 2px; }
+.fv-tl-k--est { width: 8px; height: 8px; border-radius: 50%; background: #6cb8ff; }
+.fv-tl-k--truth { height: 2px; background: #f1e9d2; }
+.fv-imgframe { padding: 8px 8px 8px; pointer-events: auto; }
+.fv-imgframe-head { display: flex; align-items: baseline; gap: 8px; cursor: pointer; list-style: none; margin-bottom: 6px; }
+.fv-imgframe-head::-webkit-details-marker { display: none; }
+.fv-imgframe-head::before { content: '▾'; font-size: 10px; color: rgba(232, 238, 244, .6); }
+.fv-imgframe:not([open]) .fv-imgframe-head { margin-bottom: 0; }
+.fv-imgframe:not([open]) .fv-imgframe-head::before { content: '▸'; }
+.fv-imgframe-title { font-weight: 650; font-size: 12.5px; }
+.fv-imgframe-img { transition: opacity .15s linear; }
+.fv-imgframe--loading .fv-imgframe-img { opacity: .55; }
+.fv-imgframe-sub { margin-left: auto; font-size: 10.5px; color: rgba(232, 238, 244, .6); }
+.fv-imgframe-wrap { position: relative; overflow: hidden; border-radius: 4px; touch-action: none; cursor: zoom-in; }
+.fv-imgframe-wrap--zoomed { cursor: grab; }
+.fv-imgframe-wrap--zoomed:active { cursor: grabbing; }
+.fv-imgframe-wrap .fv-imgframe-img { transform-origin: 0 0; }
+.fv-imgframe-north { position: absolute; top: 6px; right: 6px; width: 20px; height: 20px; border-radius: 50%; background: rgba(6, 14, 22, .75);
+  color: #fff; font: 700 9px var(--fv-sans); display: grid; place-items: start center; pointer-events: none; }
+.fv-imgframe-north::before { content: ''; position: absolute; top: 2px; left: 50%; margin-left: -3px; border: 3px solid transparent; border-bottom: 5px solid #ffd27a; border-top: 0; }
+.fv-imgframe-north span { margin-top: 8px; }
+.fv-imgframe-img { display: block; width: 100%; height: auto; max-height: min(64vh, 760px); object-fit: contain; margin: 0 auto; border-radius: 4px; background: #0b1620; }
+.fv-tl--busy .fv-tl-date::after { content: ' · loading'; font-weight: 400; color: rgba(232, 238, 244, .55); }
+.fv-scene-locator--current { border-color: #ffd27a; }
+.fv-scene-locator[data-kind="series"] { background: rgba(29, 63, 47, .92); border-color: #9fe0b8; color: #9fe0b8; }
+
+/* ---- water-level gauge pins (js/event/gauges.js) ---- */
+.fv-gauges { position: absolute; inset: 0; pointer-events: none; z-index: 4; }
+.fv-gauge-pin { position: absolute; left: 0; top: 0; display: flex; align-items: center; gap: 5px; margin: -6px 0 0 -6px;
+  padding: 0; border: 0; background: none; color: #f1e9d2; font: 600 11px var(--fv-sans); cursor: pointer; pointer-events: auto;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, .9), 0 0 6px rgba(0, 0, 0, .6); white-space: nowrap; }
+.fv-gauge-dot { width: 10px; height: 10px; border-radius: 50%; background: #f1e9d2; border: 2px solid #1a2733; box-shadow: 0 0 0 1px rgba(241, 233, 210, .6); }
+.fv-gauge-pin--on .fv-gauge-dot, .fv-gauge-pin:hover .fv-gauge-dot { background: #ffd27a; }
+.fv-gauge-card { width: 316px; padding: 8px 8px 7px; pointer-events: auto; }
+.fv-gauge-head { display: flex; align-items: flex-start; gap: 6px; margin-bottom: 4px; }
+.fv-gauge-title { font-weight: 650; font-size: 12px; line-height: 1.3; flex: 1; }
+.fv-gauge-close { border: 0; background: none; color: rgba(232, 238, 244, .7); font-size: 16px; line-height: 1; cursor: pointer; padding: 0 2px; }
+.fv-gauge-chart { display: block; width: 100%; height: auto; }
+.fv-gauge-now { stroke: rgba(255, 255, 255, .35); stroke-dasharray: 2 3; }
+.fv-gauge-rows { margin-top: 4px; font: 11.5px var(--fv-mono, ui-monospace, monospace); }
+.fv-gauge-row--truth { color: #f1e9d2; }
+.fv-gauge-row--est { color: #9fd0ff; }
+.fv-gauge-src { margin-top: 3px; font: 10px var(--fv-sans); color: rgba(232, 238, 244, .55); }
+
+
+/* Stacking: an open Controls panel (top right) grows downward and must stay above the cards below it
+   (image frame, legends) and the gauge pins; the title / About card likewise over the bottom-left cards. */
+.fv-ui .fv-zone--tr { z-index: 8; }
+.fv-ui .fv-zone--tl { z-index: 7; }
+
+/* ---- floating windows (js/ui/floating-panel.js) ---- */
+.fv-ui .fv-floating { position: absolute; z-index: 6; pointer-events: auto; box-sizing: border-box; }
+.fv-mode-map .fv-floating { display: none !important; }
+.fv-floating .fv-imgframe-head { cursor: move; user-select: none; touch-action: none; }
+.fv-floating--moving { opacity: .92; box-shadow: 0 10px 28px rgba(0, 0, 0, .55); }
+/* a user-set height: header on top, the image area takes the rest and the image fits inside it */
+.fv-floating--sized.fv-imgframe:not([open]) { height: auto !important; }
+.fv-floating--sized .fv-imgframe-wrap { height: calc(var(--fv-float-h) - 42px); }   /* panel height minus padding and title row */
+.fv-floating--sized .fv-imgframe-img { width: 100%; height: 100%; max-height: none; }
+.fv-floating-grip { position: absolute; left: 0; bottom: 0; width: 16px; height: 16px; cursor: nesw-resize; touch-action: none;
+  background: linear-gradient(225deg, transparent 50%, rgba(232, 238, 244, .45) 50%, rgba(232, 238, 244, .45) 60%, transparent 60%,
+              transparent 70%, rgba(232, 238, 244, .45) 70%, rgba(232, 238, 244, .45) 80%, transparent 80%); border-bottom-left-radius: 6px; }
+@media (max-width: 760px) { .fv-ui .fv-floating { display: none; } }
+
+/* ---- small screens (phones): readable, not redesigned ---- */
+@media (max-width: 760px) {
+  /* top row: compact, scrolls sideways; World / Basemap are secondary there */
+  .fv-map-actions { justify-content: flex-start; overflow-x: auto; scrollbar-width: none; gap: 4px;
+    max-width: calc(100vw - 16px); padding: 0 4px; -webkit-overflow-scrolling: touch; }
+  .fv-map-actions::-webkit-scrollbar { display: none; }
+  .fv-map-actions .fv-btn { flex: 0 0 auto; font-size: 11px; padding: 4px 9px; }
+  .fv-map-actions .fv-btn[data-secondary] { display: none; }
+  /* the region title pill belongs to a scene, not to the map view */
+  .fv-mode-map .fv-cap { display: none; }
+  /* timeline: header wraps, no hover hint on touch */
+  .fv-timeline { width: auto; padding: 8px 8px 6px; }
+  .fv-tl-head { flex-wrap: wrap; row-gap: 6px; }
+  .fv-tl-head .fv-tl-select { margin-left: 0; flex: 1 1 40%; min-width: 0; }
+  .fv-tl-legend { flex-wrap: wrap; gap: 4px 10px; }
+  .fv-tl-hint { display: none; }
+  .fv-tl-tip { display: none !important; }
+  .fv-gauge-card { width: auto; }
+}
+
+/* ---- interface hidden during the F tour and while flying to another region (main.js hideUi) ---- */
+.fv-ui > .fv-zone, .fv-ui > .fv-floating, .fv-ui > .fv-map-tools, .fv-ui > .fv-gauges { transition: opacity .35s ease; }
+.fv-ui.fv-ui--cinema > :not(.fv-status):not(.fv-overlay) { opacity: 0 !important; pointer-events: none !important; }
+

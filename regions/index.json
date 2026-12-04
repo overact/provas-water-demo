@@ -1,0 +1,54 @@
+{
+ "schemaVersion": 1,
+ "default": "kempsey",
+ "regions": [
+  {
+   "id": "kempsey",
+   "kind": "event",
+   "title": "Kempsey \u2014 March 2021 flood (ProVaS)",
+   "label": "Kempsey \u00b7 flood event",
+   "short": "Kempsey",
+   "centre": [
+    152.92618,
+    -31.01024
+   ],
+   "manifest": "kempsey/manifest.json"
+  },
+  {
+   "id": "menindee",
+   "kind": "series",
+   "title": "Menindee Lakes \u2014 2020\u20132026 storage (ProVaS)",
+   "label": "Menindee Lakes \u00b7 2020\u20132026",
+   "short": "Menindee",
+   "centre": [
+    142.34013,
+    -32.38589
+   ],
+   "manifest": "menindee/manifest.json"
+  },
+  {
+   "id": "burrendong",
+   "kind": "series",
+   "title": "Burrendong Dam \u2014 2020\u20132026 storage (ProVaS)",
+   "label": "Burrendong Dam \u00b7 2020\u20132026",
+   "short": "Burrendong",
+   "centre": [
+    149.1878,
+    -32.72581
+   ],
+   "manifest": "burrendong/manifest.json"
+  },
+  {
+   "id": "lake_george",
+   "kind": "series",
+   "title": "Lake George \u2014 2019\u20132026 water (ProVaS)",
+   "label": "Lake George \u00b7 2019\u20132026",
+   "short": "Lake George",
+   "centre": [
+    149.44095,
+    -35.09234
+   ],
+   "manifest": "lake_george/manifest.json"
+  }
+ ]
+}

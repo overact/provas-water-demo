@@ -3,6 +3,7 @@
 Serve the repository, then run: python3 tests/browser-depth.py http://127.0.0.1:8000
 """
 import json
+import os
 import sys
 from pathlib import Path
 from playwright.sync_api import sync_playwright
@@ -12,20 +13,36 @@ base = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8000"
 out = Path(__file__).resolve().parents[1] / "output" / "depth-regression"
 out.mkdir(parents=True, exist_ok=True)
 with sync_playwright() as p:
-    browser = p.chromium.launch(headless=True, channel="chrome")
+    browser = p.chromium.launch(headless=True, channel="chrome", args=os.environ.get("FV_CHROME_ARGS", "").split())
     page = browser.new_page(viewport={"width": 1440, "height": 900})
     mock_global_tiles(page)
     errors = []
     page.on("pageerror", lambda e: errors.append(str(e)))
     page.on("console", lambda m: errors.append(m.text) if m.type == "error" else None)
-    page.goto(base + "/?autoRotate=false&quality=low", wait_until="domcontentloaded")
+    page.goto(base + "/?autoRotate=false&quality=low&start=scene", wait_until="domcontentloaded", timeout=120000)
     page.wait_for_function("window.__done === true", timeout=60000)
     assert page.evaluate("__fv.state.vertExag") == 16
     assert page.evaluate("__fv.uniforms.uVertExag.value") == 16
     assert page.evaluate("__fv.contextLayers.group.scale.y") == 16
     page.keyboard.press("t")
     page.wait_for_timeout(300)
-    page.mouse.click(750, 450)
+    # Click a cell the dataset itself marks wet (depth > 0.5 m), projected to the screen nearest
+    # the centre, so the probe does not depend on where any particular flood map put water.
+    target = page.evaluate("""async () => {
+      const THREE = await import('three');
+      const d=__fv.dataset,g=d.grid,cam=__fv.three.camera,ex=__fv.state.vertExag;
+      let best=null;
+      for(let iz=0;iz<g.ny;iz+=3)for(let ix=0;ix<g.nx;ix+=3){
+        const i=iz*g.nx+ix;
+        if(!(d.arrays.flags[i]&1)||(d.arrays.flags[i]&6)||-d.arrays.need[i]<0.5)continue;
+        const p=new THREE.Vector3(((ix+.5)/g.nx-.5)*g.EW,(d.arrays.terrain[i]-d.arrays.need[i])*ex,((iz+.5)/g.ny-.5)*g.EH).project(cam);
+        const sx=(p.x+1)/2*innerWidth, sy=(1-p.y)/2*innerHeight, r=Math.hypot(sx-innerWidth/2,sy-innerHeight/2);
+        if(Math.abs(p.x)<.8&&Math.abs(p.y)<.8&&(!best||r<best[2]))best=[sx,sy,r];
+      }
+      return best;
+    }""")
+    assert target, "no wet cell on screen in top view"
+    page.mouse.click(target[0], target[1])
     query = page.locator(".fv-query")
     assert query.is_visible(), "Point selection did not open the query"
 

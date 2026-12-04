@@ -13,76 +13,10 @@
  */
 
 import * as THREE from 'three';
-import { loadRegionManifest } from './lod/region.js';
+import { loadPacked, unpackU16, unpackChannel, makeDataTexture, loadColorTexture } from './core/codec.js';
+import { decodeSeriesDate, applySeriesDate, dateImageryUrl, dateBaseUrl } from './series/date-layer.js';
 
 const R_EARTH = 6378137.0;
-
-/**
- * Rasters are shipped as PNG and read back through the IMAGE decoder, not `fetch()`.
- *
- * Each 16-bit sample is split across two 8-bit channels — R = high byte, G = low byte — so
- * the round trip is bit-exact, and a spare channel carries the flag bitfield. This is the
- * same trick as Mapbox terrain-RGB. PNG's filters compress the smooth high byte very well,
- * so the three images together come to 4.7 MB, slightly *less* than the gzip streams they
- * replace.
- *
- * The reason for the image path rather than fetch: on at least one Windows machine every
- * `fetch()` of a multi-megabyte binary from localhost came back with an empty body and then
- * an outright "Failed to fetch", while the same-sized WebP basemap and the 1.4 MB three.js
- * bundle loaded fine — i.e. whatever was interfering (endpoint security, an extension) hooks
- * fetch/XHR and leaves `<img>` and `<script>` alone. Images are also decoded off the main
- * thread, so this is faster as well as more robust.
- *
- * `colorSpaceConversion: 'none'` is essential — without it the browser is free to colour-
- * manage the bitmap and the byte values stop being the values we wrote.
- */
-function loadImageEl(url) {
-  return new Promise((resolve, reject) => {
-    const img = new Image();
-    img.onload = () => resolve(img);
-    img.onerror = () => reject(new Error(url + ': image failed to load or decode'));
-    img.src = url;
-  });
-}
-
-async function loadPacked(url, w, h) {
-  const img = await loadImageEl(url);
-  if (img.naturalWidth !== w || img.naturalHeight !== h) {
-    throw new Error(`${url}: decoded ${img.naturalWidth}x${img.naturalHeight}, expected ${w}x${h}`);
-  }
-  let src = img;
-  try {
-    src = await createImageBitmap(img, { colorSpaceConversion: 'none', premultiplyAlpha: 'none' });
-  } catch (e) { /* older browsers: fall back to the element, values are still sRGB-verbatim */ }
-  const cv = document.createElement('canvas');
-  cv.width = w; cv.height = h;
-  const ctx = cv.getContext('2d', { willReadFrequently: true, colorSpace: 'srgb' });
-  ctx.drawImage(src, 0, 0);
-  if (src !== img && src.close) src.close();
-  const px = ctx.getImageData(0, 0, w, h).data;
-  if (px.length !== w * h * 4) throw new Error(`${url}: readback gave ${px.length} bytes`);
-  return px;
-}
-
-/** R<<8 | G  →  Float32Array, rescaled from [0,65535] to [lo,hi]. */
-function unpackU16(px, lo, hi, sentinelOut) {
-  const n = px.length >> 2;
-  const out = new Float32Array(n);
-  const k = (hi - lo) / 65535.0;
-  for (let i = 0, p = 0; i < n; i++, p += 4) {
-    const v = (px[p] << 8) | px[p + 1];
-    out[i] = (sentinelOut !== undefined && v === 65535) ? sentinelOut : lo + v * k;
-  }
-  return out;
-}
-
-/** the spare blue channel, as a Float32Array (three wants floats for a RedFormat texture) */
-function unpackChannel(px, ch) {
-  const n = px.length >> 2;
-  const out = new Float32Array(n);
-  for (let i = 0, p = ch; i < n; i++, p += 4) out[i] = px[p];
-  return out;
-}
 
 /* ---- coastal blend field -----------------------------------------------------------
  * The sea flag is binary per 25.5 m cell, but the water shader needs a SMOOTH 0..1 "how
@@ -157,32 +91,55 @@ function buildSeaField(flags, nx, ny) {
   return { a, w, h };
 }
 
-function makeDataTexture(array, w, h, filter) {
-  const t = new THREE.DataTexture(array, w, h, THREE.RedFormat, THREE.FloatType);
-  t.magFilter = filter;
-  t.minFilter = filter;
-  t.wrapS = THREE.ClampToEdgeWrapping;
-  t.wrapT = THREE.ClampToEdgeWrapping;
-  t.generateMipmaps = false;
-  t.needsUpdate = true;
-  return t;
-}
 
 /**
  * @param {THREE.WebGLRenderer} renderer
  * @param {(frac:number, label:string)=>void} onProgress
  */
-// Bump this whenever anything in data3d/ changes. Python's http.server sends no
+// Bump this whenever anything in regions/ changes. Python's http.server sends no
 // Cache-Control, so browsers apply heuristic freshness and can serve a stale copy for
 // hours without ever asking the server — invisible in the access log and very confusing.
-const ASSET_VERSION = '4';
+const ASSET_VERSION = '5';
 
-export async function loadDataset(renderer, onProgress = () => {}) {
-  const region = await loadRegionManifest('./regions/kempsey/manifest.json?v=1');
+/**
+ * Load one region (its manifest comes from js/regions/registry.js).
+ *   event   overview/ holds terrain, need, wsurf and the imagery drape
+ *   series  overview/ holds terrain only; need / wsurf / imagery come from the default date
+ *           (js/series/date-layer.js), and later dates are swapped in place
+ */
+/**
+ * The files loadDataset() will fetch for a region (same URLs, so the browser cache serves them),
+ * for downloading ahead of time WITHOUT decoding: decoding is the main-thread cost, and is left
+ * until the camera has arrived (see main.js prefetchRegion).
+ */
+/** Overview file names from the manifest (lossless WebP), PNG for manifests that predate them. */
+function overviewFiles(region) {
+  return { terrain: 'terrain.png', need: 'need.png', wsurf: 'wsurf.png', ...(region.overview.files || {}) };
+}
+
+export function datasetUrls(region, renderer) {
   const base = new URL(region.overview.base, region.baseUrl).href;
-  const v = '?v=' + ASSET_VERSION;
-  const metaRes = await fetch(base + region.overview.meta + v);
-  if (!metaRes.ok) throw new Error('data3d/meta.json: HTTP ' + metaRes.status);
+  const v = region.assetQuery || '?v=' + ASSET_VERSION;
+  const f = overviewFiles(region);
+  const urls = [base + f.terrain + v];
+  if (region.kind === 'series') {
+    const d = dateBaseUrl(region, region.series.default), f = region.series.files;
+    const q = region.assetQuery || '';
+    urls.push(d + f.wsurf + q, d + f.resid + q, dateImageryUrl(region, region.series.default));
+  } else {
+    const maxTex = renderer.capabilities.maxTextureSize;
+    const small = maxTex < 4096 || Math.min(screen.width, screen.height) <= 820;
+    urls.push(base + f.need + v, base + f.wsurf + v, base + (small ? 'imagery_2048.jpg' : 'imagery.jpg') + v);
+  }
+  return urls;
+}
+
+export async function loadDataset(renderer, onProgress = () => {}, region) {
+  const base = new URL(region.overview.base, region.baseUrl).href;
+  const series = region.kind === 'series';
+  const v = region.assetQuery || '?v=' + ASSET_VERSION;
+  const metaRes = await fetch(base + region.overview.meta + v, { cache: 'no-cache' });
+  if (!metaRes.ok) throw new Error(region.id + ' meta.json: HTTP ' + metaRes.status);
   const meta = await metaRes.json();
   const { nx, ny } = meta.grid;
   const ws = meta.wsurfGrid;
@@ -193,22 +150,30 @@ export async function loadDataset(renderer, onProgress = () => {}) {
   const canFilterFloat = renderer.extensions.has('OES_texture_float_linear');
   const F = canFilterFloat ? THREE.LinearFilter : THREE.NearestFilter;
 
-  const terrPx = await loadPacked(base + 'terrain.png' + v, nx, ny);
+  const files = overviewFiles(region);
+  const terrPx = await loadPacked(base + files.terrain + v, nx, ny);
   onProgress(0.42, 'terrain elevation');
-  const needPx = await loadPacked(base + 'need.png' + v, nx, ny);
-  onProgress(0.70, 'connectivity fill level');
-  const wsPx = await loadPacked(base + 'wsurf.png' + v, ws.nx, ws.ny);
-  onProgress(0.72, 'water surface');
-
   const terrain = unpackU16(terrPx, meta.elev.min, meta.elev.max);
-  // 65535 is the "never floodable" sentinel. Decode it to +9 m, not +999: this array also
-  // becomes a LinearFilter texture, and bilinear interpolation between a wet cell (need ≈ 0)
-  // and a 999 neighbour produces hundreds of metres halfway across the cell — a one-cell dry
-  // seam wherever the floodable region meets excluded terrain. +9 is past the slider's +5
-  // ceiling, so the semantics are identical while the interpolant stays bounded.
-  const need = unpackU16(needPx, meta.need.min, meta.need.max, 9.0);
-  const wsurf = unpackU16(wsPx, meta.elev.min, meta.elev.max);
   const flags = unpackChannel(terrPx, 2);       // blue channel of terrain.png
+  let need, wsurf, firstDate = null;
+  if (series) {
+    firstDate = await decodeSeriesDate(region, meta, terrain, region.series.default);
+    need = firstDate.need;
+    wsurf = firstDate.wsurf;
+    onProgress(0.72, 'water on ' + region.series.default);
+  } else {
+    const needPx = await loadPacked(base + files.need + v, nx, ny);
+    onProgress(0.70, 'connectivity fill level');
+    const wsPx = await loadPacked(base + files.wsurf + v, ws.nx, ws.ny);
+    onProgress(0.72, 'water surface');
+    // 65535 is the "never floodable" sentinel. Decode it to +9 m, not +999: this array also
+    // becomes a LinearFilter texture, and bilinear interpolation between a wet cell (need ≈ 0)
+    // and a 999 neighbour produces hundreds of metres halfway across the cell — a one-cell dry
+    // seam wherever the floodable region meets excluded terrain. +9 is past the slider's +5
+    // ceiling, so the semantics are identical while the interpolant stays bounded.
+    need = unpackU16(needPx, meta.need.min, meta.need.max, 9.0);
+    wsurf = unpackU16(wsPx, meta.elev.min, meta.elev.max);
+  }
 
   // Basemap: 4096 needs ~64 MB of VRAM; drop to 2048 on small/weak devices.
   const maxTex = renderer.capabilities.maxTextureSize;
@@ -220,28 +185,20 @@ export async function loadDataset(renderer, onProgress = () => {}) {
   // whichever filter rule that was, guessing at it is less useful than simply carrying an
   // alternative. The imagery is a nicety in any case; if none of them load we fall through
   // to a plain terrain colour rather than failing the whole viewer.
-  const candidates = small
-    ? ['imagery_2048.jpg', 'basemap_2048.webp']
-    : ['imagery.jpg', 'basemap.webp'];
+  const candidates = series
+    ? [dateImageryUrl(region, region.series.default)]
+    : (small ? ['imagery_2048.jpg', 'basemap_2048.webp'] : ['imagery.jpg', 'basemap.webp']).map((n) => base + n + v);
   let tBasemap = null, bmUsed = null;
-  for (const name of candidates) {
+  for (const url of candidates) {
     try {
-      tBasemap = await new Promise((resolve, reject) => {
-        new THREE.TextureLoader().load(base + name + v, resolve, undefined,
-          () => reject(new Error('blocked or undecodable')));
-      });
-      bmUsed = name;
+      tBasemap = await loadColorTexture(url, renderer);
+      bmUsed = url.split('/').pop();
       break;
     } catch (e) {
-      console.warn('[flood-viewer] basemap candidate ' + name + ' failed (' + e.message + ')');
+      console.warn('[flood-viewer] imagery candidate ' + url + ' failed (' + e.message + ')');
     }
   }
   if (tBasemap) {
-    tBasemap.colorSpace = THREE.SRGBColorSpace;
-    tBasemap.flipY = false;                     // row 0 of the image is NORTH → v = 0
-    tBasemap.wrapS = tBasemap.wrapT = THREE.ClampToEdgeWrapping;
-    tBasemap.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
-    tBasemap.needsUpdate = true;
     onProgress(1.0, 'basemap imagery');
   } else {
     console.warn('[flood-viewer] no basemap could be loaded (' + candidates.join(', ') +
@@ -250,7 +207,7 @@ export async function loadDataset(renderer, onProgress = () => {}) {
     onProgress(1.0, 'basemap unavailable — using plain terrain');
   }
 
-  return {
+  const dataset = {
     region,
     meta,
     grid: { nx, ny, EW: meta.extent.width, EH: meta.extent.height },
@@ -266,7 +223,10 @@ export async function loadDataset(renderer, onProgress = () => {}) {
     },
     basemapMissing: !tBasemap,
     basemapUsed: bmUsed,
+    date: null,
   };
+  if (firstDate) applySeriesDate(dataset, firstDate);   // wet bit + per-date stats
+  return dataset;
 }
 
 /* ---------------------------------------------------------------- sampling helpers */

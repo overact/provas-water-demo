@@ -1,7 +1,7 @@
 /** Region-manifest and native-resolution LOD helpers. */
 
-export async function loadRegionManifest(url) {
-  const response = await fetch(url);
+export async function loadRegionManifest(url, init = { cache: 'no-cache' }) {
+  const response = await fetch(url, init);
   if (!response.ok) throw new Error(`Region manifest: HTTP ${response.status}`);
   const manifest = await response.json();
   validateRegionManifest(manifest);
@@ -11,10 +11,12 @@ export async function loadRegionManifest(url) {
 }
 
 export function validateRegionManifest(manifest) {
-  if (!manifest || manifest.schemaVersion !== 1) throw new Error('Unsupported region manifest');
+  if (!manifest || ![1, 2].includes(manifest.schemaVersion)) throw new Error('Unsupported region manifest');
   if (!Array.isArray(manifest.bounds) || manifest.bounds.length !== 4) throw new Error('Invalid region bounds');
-  if (!manifest.overview || !manifest.lod) throw new Error('Region manifest is missing overview or LOD');
-  if (manifest.lod.tileSamples < 3 || manifest.lod.maxLevel < manifest.lod.minLevel) {
+  if (!manifest.overview) throw new Error('Region manifest is missing overview');
+  manifest.kind = manifest.kind || 'event';
+  if (manifest.kind === 'series' && !(manifest.series && manifest.series.files)) throw new Error('Series region without series block');
+  if (manifest.lod && (manifest.lod.tileSamples < 3 || manifest.lod.maxLevel < manifest.lod.minLevel)) {
     throw new Error('Invalid LOD definition');
   }
   return manifest;

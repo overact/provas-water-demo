@@ -57,7 +57,7 @@ const STATE_DEFAULTS = {
   sunAzimuth: 135,
   sunElevation: 32,
   waveAmp: 1,
-  turbidity: 1,
+  turbidity: 1.5,
   foam: 1,
   science: false,
   showWater: true,
@@ -67,6 +67,8 @@ const STATE_DEFAULTS = {
   showPopulation: false,
   autoRotate: false,
   showBasemap: true,
+  drapeOpacity: 1,
+  drapeSaturation: 1,
   quality: 'high'
 };
 
@@ -342,6 +344,7 @@ canvas.fv-canvas{ display:block; position:fixed; left:0; top:0; }
 .fv-title h2{ margin:0 0 7px; font-size:11px; font-weight:500; color:var(--fv-ink-soft); letter-spacing:.02em; }
 .fv-title-src{ font-size:10.5px; color:var(--fv-ink-soft); line-height:1.5; }
 .fv-credit{ margin-top:7px; padding-top:7px; border-top:1px solid var(--fv-line-soft); font-size:10.5px; color:var(--fv-ink-soft); line-height:1.55; }
+.fv-mode-map .fv-zone{ display:none !important; }
 .fv-credit-doi{ font-family:var(--fv-mono); font-size:10px; }
 
 /* ---- about expander --------------------------------------- */
@@ -721,6 +724,8 @@ export function createUI(opts = {}) {
   // `meta: null` and calls setMeta() once data/meta.json has arrived), so every
   // meta-derived value lives in a `let` and is (re)applied by applyMeta().
   let meta = opts.meta || {};
+  // Region copy (titles, about text) comes from the region manifest; nothing here names a region.
+  const R = (opts.region && opts.region.ui) || {};
   let rampMax = RAMP_MAX_FALLBACK;
 
   // Published-baseline figures — used for the "vs baseline" deltas and to seed
@@ -741,9 +746,9 @@ export function createUI(opts = {}) {
     try { opts.onChange(key, value); }
     catch (err) { console.error('[fv-ui] onChange(' + key + ') threw:', err); }
   };
-  const emitAction = (name) => {
+  const emitAction = (name, arg) => {
     if (typeof opts.onAction !== 'function') return;
-    try { opts.onAction(name); }
+    try { opts.onAction(name, arg); }
     catch (err) { console.error('[fv-ui] onAction(' + name + ') threw:', err); }
   };
 
@@ -771,30 +776,38 @@ export function createUI(opts = {}) {
   const mapActions = h('div', 'fv-map-actions');
   const worldBtn = h('button', 'fv-btn', 'World');
   const australiaBtn = h('button', 'fv-btn', 'Australia');
-  const kempseyBtn = h('button', 'fv-btn', 'Kempsey');
+  // One button per region while there are few (a list/menu can replace this when there are many).
+  // The current region's button re-frames its scene; another region's button flies there.
+  const regionList = opts.regions && opts.regions.length ? opts.regions
+    : [{ id: opts.currentRegion || 'scene', short: R.short || 'Scene' }];
+  const regionBtns = regionList.map((r) => {
+    const b = h('button', 'fv-btn fv-region-btn', r.short || r.label || r.id);
+    attrs(b, { type: 'button', title: r.label || r.title || r.id, 'data-region': r.id });
+    if (r.id === opts.currentRegion) attrs(b, { 'aria-current': 'true' });
+    b.addEventListener('click', () => emitAction('region', r.id));
+    return b;
+  });
   const mapToggle = h('button', 'fv-btn', 'Basemap');
-  for (const button of [worldBtn, australiaBtn, kempseyBtn, mapToggle]) attrs(button, { type: 'button' });
+  for (const button of [worldBtn, australiaBtn, mapToggle]) attrs(button, { type: 'button' });
+  attrs(worldBtn, { 'data-secondary': '' }); attrs(mapToggle, { 'data-secondary': '' });   // hidden on phones
   attrs(mapToggle, { 'aria-pressed': !!state.showBasemap });
   australiaBtn.addEventListener('click', () => emitAction('australiaView'));
   worldBtn.addEventListener('click', () => emitAction('worldView'));
-  kempseyBtn.addEventListener('click', () => emitAction('resetView'));
   mapToggle.addEventListener('click', () => toggle('showBasemap'));
   const mapStatus = h('div', 'fv-map-status');
   attrs(mapStatus, { role: 'status', hidden: true });
-  add(mapActions, worldBtn, australiaBtn, kempseyBtn, mapToggle);
+  add(mapActions, worldBtn, australiaBtn, ...regionBtns, mapToggle);
+  // phones scroll this row: bring the current region's button into view
+  requestAnimationFrame(() => {
+    const cur = regionBtns.find((b) => b.getAttribute('aria-current') === 'true');
+    if (cur && mapActions.scrollWidth > mapActions.clientWidth) {
+      mapActions.scrollLeft = cur.offsetLeft - (mapActions.clientWidth - cur.offsetWidth) / 2;
+    }
+  });
   add(mapTools, mapActions, mapStatus);
   add(root, mapTools);
-  const sceneLocator = h('button', 'fv-scene-locator', 'Kempsey · flood scene');
-  attrs(sceneLocator, { type: 'button', hidden: true });
-  sceneLocator.addEventListener('click', () => emitAction('resetView'));
-  add(root, sceneLocator);
-  function setSceneLocator(point) {
-    sceneLocator.hidden = !point;
-    if (point) {
-      sceneLocator.style.left = point[0] + 'px';
-      sceneLocator.style.top = point[1] + 'px';
-    }
-  }
+  // Region buttons on the map view are js/map/region-picker.js (mounted on `root` by main.js).
+  function setSceneLocator() {}
   function setBasemapStatus(text, status = 'ready') {
     // Routine tile loading is background work, including every camera movement.
     // Keep the status region quiet unless the visible basemap needs attention.
@@ -806,27 +819,18 @@ export function createUI(opts = {}) {
   /* ---------------- title / credit / about ---------------- */
 
   const titleCard = h('section', 'fv-panel fv-title');
-  add(titleCard, h('div', 'fv-eyebrow', 'Kempsey · NSW · EPSG:3857'));
-  const hTitle = h('h1', null, 'Kempsey 3D Flood Viewer');
-  add(titleCard, hTitle, h('h2', null, 'Interactive 3D flood depth map'));
+  add(titleCard, h('div', 'fv-eyebrow', R.eyebrow || ''));
+  const hTitle = h('h1', null, R.title || 'Flood Viewer');
+  add(titleCard, hTitle);
 
   const srcLine = h('div', 'fv-title-src');
-  srcLine.textContent = 'Depth: HOTA final_depth.tif · Terrain (DEM): GA 5 m LiDAR (AHD)';
-  add(titleCard, srcLine);
+  srcLine.textContent = R.srcLine || 'Depth: ProVaS';
 
   const credit = h('div', 'fv-credit');
   add(credit, document.createTextNode('Created by Wenfeng Jia @CSU · '));
   const mail = h('a', null, 'wjia@csu.edu.au');
   attrs(mail, { href: 'mailto:wjia@csu.edu.au' });
-  add(credit, mail, h('br'));
-  const doi = h('a', 'fv-credit-doi', 'ACPR 2025 · doi:10.1007/978-981-95-4398-4_14');
-  attrs(doi, {
-    href: 'https://doi.org/10.1007/978-981-95-4398-4_14',
-    target: '_blank',
-    rel: 'noopener noreferrer'
-  });
-  add(credit, doi);
-  add(titleCard, credit);
+  add(credit, mail);
 
   // --- About the data -------------------------------------------------
   const about = h('details', 'fv-about');
@@ -840,42 +844,12 @@ export function createUI(opts = {}) {
     return p;
   };
 
-  add(aboutBody,
-    para('Depth layer',
-      ' — HOTA’s final_depth.tif, native pixel size 5.84 m, resampled to 25.5 m ' +
-      'for this visualisation.'),
-    para('Colour ramp',
-      ' — matplotlib Blues over 0–2.5 m, exactly as published; depths greater ' +
-      'than 2.5 m are clipped to the darkest blue.'),
-    para('Water-level slider',
-      ' — applies a uniform offset Δ to the HOTA water surface and re-solves the ' +
-      'inundated extent by hydraulic connectivity. Δ = 0 reproduces the published ' +
-      'HOTA extent and depths exactly; Δ > 0 is a scenario, not a hydraulic simulation.'),
-    para('Basemap',
-      ' — the pixels under the water are real Sentinel-2 imagery from 26 March 2021. ' +
-      'Only the ocean and a handful of pixels outside every source raster are a ' +
-      'smooth fill.'),
-    para('Context layers',
-      ' — building footprints and heights use the local GlobalBuildingAtlas LoD1 snapshot; ' +
-      'roads and waterways use an OpenStreetMap snapshot. The population layer uses WorldPop Global2.'),
-    para('Building heights',
-      ' — the displayed building height is the GBA.LoD1 height attribute in metres; it is ' +
-      'a PlanetScope/ML estimate supplied by GBA, not a value calculated by this project. ' +
-      'The accompanying var field records model prediction variance. Vertical exaggeration ' +
-      'changes display scale, not the stored source height.'),
-    para('Overview readability',
-      ' — at a wide scene scale, detailed solids switch to screen-space building markers ' +
-      'and a road skeleton so small features stay visible; zooming in restores the metric ' +
-      'extrusions and road ribbons.'),
-    para('Population density',
-      ' — WorldPop Global2 R2025A v1 constrained estimates for 2021, on the native ' +
-      '3-arcsecond grid (about 100 m at the equator). Source values are estimated ' +
-      'residents per cell; colours show people per km² using WGS84 ellipsoidal cell ' +
-      'area on a logarithmic scale. Zero and NoData cells are transparent. Edge counts ' +
-      'are area-weighted when clipped. This is modelled residential population, not ' +
-      'observed occupants or real-time presence. WorldPop / University of Southampton, ' +
-      'CC BY 4.0; DOI: 10.5258/SOTON/WP00839. R2025A is labelled alpha by its publisher.')
-  );
+  // Region-specific paragraphs come from the manifest; the two below hold for every region.
+  const about0 = (R.about || []).map(([label, text]) => para(label, text));
+  add(aboutBody, ...about0.slice(0, 1),
+    para('Colour', ' — water depth, light to dark blue (see the legend).'),
+    para('Water-level slider', ' — raise or lower the water surface; the flooded area follows the terrain.'),
+    ...about0.slice(1));
 
   // Numeric facts, straight out of meta.json (filled in by applyMeta).
   const facts = h('div', 'fv-facts');
@@ -900,6 +874,7 @@ export function createUI(opts = {}) {
   }
 
   add(aboutBody, facts);
+  add(aboutBody, srcLine, credit);
   add(about, aboutBody);
   add(titleCard, about);
   add(zoneTL, titleCard);
@@ -911,7 +886,10 @@ export function createUI(opts = {}) {
   const helpBtn = h('button', 'fv-btn');
   attrs(helpBtn, { type: 'button', 'aria-expanded': 'false', 'aria-haspopup': 'dialog' });
   add(helpBtn, h('span', null, 'Shortcuts'), h('kbd', null, 'H'));
-  add(toolbar, helpBtn);
+  const statsBtn = h('button', 'fv-btn');
+  attrs(statsBtn, { type: 'button', 'aria-pressed': 'false' });
+  add(statsBtn, h('span', null, 'Statistics'));
+  add(toolbar, statsBtn, helpBtn);
   add(zoneTR, toolbar);
 
   const sheet = h('div', 'fv-sheet');
@@ -967,7 +945,7 @@ export function createUI(opts = {}) {
     // the only part of it that grows, so a long sentence is what used to push
     // the legend past the viewport on shorter screens.
     legendFoot.textContent =
-      '> ' + rampMax.toFixed(1) + ' m clipped (as published)';
+      '> ' + rampMax.toFixed(1) + ' m shown as darkest blue';
   }
 
   add(scale, bar, ticks);
@@ -1050,8 +1028,8 @@ export function createUI(opts = {}) {
   const statsCard = h('section', 'fv-panel fv-stats');
   const statsHead = h('div', 'fv-head');
   add(statsHead,
-    h('span', 'fv-head-zh', 'Kempsey flood statistics'),
-    h('span', 'fv-head-en', 'HOTA'));
+    h('span', 'fv-head-zh', R.statsTitle || 'Flood statistics'),
+    h('span', 'fv-head-en', 'ProVaS'));
   add(statsCard, statsHead);
 
   const statsBody = h('div', 'fv-body');
@@ -1072,7 +1050,6 @@ export function createUI(opts = {}) {
     h('div', 'fv-rule'),
     rOffset.row);
   add(statsCard, statsBody);
-  add(statsCard, h('div', 'fv-note', 'Δ = 0 is the published baseline'));
 
   /* ---------------- click-query card ---------------- */
 
@@ -1101,7 +1078,7 @@ export function createUI(opts = {}) {
   // Optional flags main.js sends along with the sample.
   const qTags = h('div', 'fv-tags');
   const tagSea = h('span', 'fv-tag fv-tag--sea', 'Sea');
-  const tagObs = h('span', 'fv-tag fv-tag--obs', 'HOTA observed');
+  const tagObs = h('span', 'fv-tag fv-tag--obs', 'ProVaS wet');
   attrs(tagSea, { hidden: true });
   attrs(tagObs, { hidden: true });
   add(qTags, tagSea, tagObs);
@@ -1111,6 +1088,11 @@ export function createUI(opts = {}) {
   add(queryCard, qBody);
 
   add(zoneBL, queryCard, statsCard);
+  attrs(statsCard, { hidden: true });
+  statsBtn.addEventListener('click', () => {
+    statsCard.hidden = !statsCard.hidden;
+    statsBtn.setAttribute('aria-pressed', String(!statsCard.hidden));
+  });
 
   /* ---------------- water-level scrubber ---------------- */
 
@@ -1138,7 +1120,7 @@ export function createUI(opts = {}) {
   const axis = h('div', 'fv-scrub-axis');
   const axisTicks = [
     { v: OFFSET_MIN, label: '-3' },
-    { v: 0, label: '0 · baseline' },
+    { v: 0, label: '0 · ProVaS' },
     { v: 2, label: '+2' },
     { v: OFFSET_MAX, label: '+5' }
   ];
@@ -1204,9 +1186,9 @@ export function createUI(opts = {}) {
   const overlay = h('div', 'fv-overlay');
   const overlayCard = h('div', 'fv-overlay-card');
   add(overlayCard,
-    h('div', 'fv-overlay-eyebrow', 'Kempsey · NSW'),
-    h('div', 'fv-overlay-title', 'Kempsey 3D Flood Viewer'),
-    h('div', 'fv-overlay-en', 'HOTA final_depth.tif · ACPR 2025'));
+    h('div', 'fv-overlay-eyebrow', 'ProVaS · 3D demo'),
+    h('div', 'fv-overlay-title', 'Australian floods & water storage'),
+    h('div', 'fv-overlay-en', R.short ? `Opening ${R.short}` : 'Loading'));
   const bar2 = h('div', 'fv-bar fv-bar--indeterminate');
   const barFill = h('div', 'fv-bar-fill');
   add(bar2, barFill);
@@ -1325,7 +1307,7 @@ export function createUI(opts = {}) {
   // on a phone it becomes a one-line pill that opens the Info tab instead.
   const cap = h('button', 'fv-cap');
   attrs(cap, { type: 'button', 'aria-controls': 'fv-panel-info', 'aria-expanded': 'false' });
-  add(cap, h('span', 'fv-cap-dot'), h('span', 'fv-cap-text', 'Kempsey 3D Flood Viewer'));
+  add(cap, h('span', 'fv-cap-dot'), h('span', 'fv-cap-text', R.title || 'Flood Viewer'));
   add(root, cap);
 
   // Top-right icon buttons. These are additional TRIGGERS, not copies: the help
@@ -1376,6 +1358,8 @@ export function createUI(opts = {}) {
     // A tab panel that just became visible starts scrolled wherever it was left.
     const t = TABS.find((x) => x.id === id);
     if (t) t.zone.scrollTop = 0;
+    // The desktop panel starts collapsed; a user who picked the Controls tab wants it open.
+    if (id === 'controls' && typeof gui !== 'undefined' && gui._closed) gui.open();
   }
 
   setTab('none');
@@ -1411,6 +1395,7 @@ export function createUI(opts = {}) {
     width: 272,
     autoPlace: false
   });
+  gui.close();   // collapsed to its header by default; the scene stays unobstructed
 
   const controllers = [];
   /** Register a controller that mirrors `state[key]` and reports through onChange. */
@@ -1423,6 +1408,7 @@ export function createUI(opts = {}) {
       if (key === 'waterOffset') paintOffset(v);
       if (key === 'science') legend.classList.toggle('fv-legend--active', !!v);
       if (key === 'showPopulation') populationLegend.hidden = !populationAvailable || !v;
+      if (/^show(Buildings|Roads|OsmWater|Population)$/.test(key)) syncContextLegend();
       emitChange(key, v);
     });
     controllers.push(ctrl);
@@ -1439,19 +1425,21 @@ export function createUI(opts = {}) {
   const fLevel = gui.addFolder('Water level');
   const ctrlOffset = bind(fLevel, 'waterOffset', 'Δ water level (m)',
     OFFSET_MIN, OFFSET_MAX, OFFSET_STEP);
-  button(fLevel, 'Reset to HOTA baseline (Δ = 0)', () => setOffset(0));
+  button(fLevel, 'Reset to ProVaS estimate (Δ = 0)', () => setOffset(0));
 
   // --- light & terrain ------------------------------------------------
   const fLight = gui.addFolder('Light & terrain');
   bind(fLight, 'sunAzimuth', 'Sun azimuth (°)', 0, 360, 1);
   bind(fLight, 'sunElevation', 'Sun elevation (°)', 1, 88, 1);
-  // Keep a wide diagnostic range around the 16x default.
-  bind(fLight, 'vertExag', 'Vertical exaggeration (×)', 1, 30, 0.5);
+  // Wide range: 16x suits a flood plain, a flat lake basin reads better at 30x.
+  bind(fLight, 'vertExag', 'Vertical exaggeration (×)', 1, 40, 0.5);
+  bind(fLight, 'drapeOpacity', 'Satellite image opacity', 0, 1, 0.05);
+  bind(fLight, 'drapeSaturation', 'Satellite image colour', 0, 1, 0.05);
 
   // --- water material -------------------------------------------------
   const fWater = gui.addFolder('Water material');
   bind(fWater, 'waveAmp', 'Wave amplitude', 0, 2, 0.05);
-  bind(fWater, 'turbidity', 'Turbidity', 0.05, 1.5, 0.01);
+  bind(fWater, 'turbidity', 'Turbidity', 0.05, 5, 0.05);
   bind(fWater, 'foam', 'Shoreline foam', 0, 1, 0.05);
   bind(fWater, 'science', 'Science colouring (Blues ramp)');
 
@@ -1508,7 +1496,13 @@ export function createUI(opts = {}) {
   }
 
   /** Re-read `state` into every widget. Safe to call from main.js at any time. */
+  function syncContextLegend() {
+    contextLegend.hidden = !(opts.region && opts.region.context)
+      || !(state.showBuildings || state.showRoads || state.showOsmWater || state.showPopulation);
+  }
+
   function refresh() {
+    syncContextLegend();
     for (const c of controllers) {
       try { c.updateDisplay(); } catch (e) { /* controller destroyed */ }
     }
@@ -1532,7 +1526,7 @@ export function createUI(opts = {}) {
     const dA = show && Number.isFinite(current.areaKm2) && Number.isFinite(baseArea)
       ? current.areaKm2 - baseArea : NaN;
     if (Number.isFinite(dA)) {
-      subArea.textContent = 'vs baseline ' + signedFixed(dA, 2) + ' km²';
+      subArea.textContent = 'vs Δ=0 ' + signedFixed(dA, 2) + ' km²';
       subArea.removeAttribute('hidden');
     } else {
       subArea.setAttribute('hidden', '');
@@ -1541,7 +1535,7 @@ export function createUI(opts = {}) {
     const dV = show && Number.isFinite(current.volumeMm3) && Number.isFinite(baseVolume)
       ? current.volumeMm3 - baseVolume : NaN;
     if (Number.isFinite(dV)) {
-      subVolume.textContent = 'vs baseline ' + signedFixed(dV, 2) + ' Mm³';
+      subVolume.textContent = 'vs Δ=0 ' + signedFixed(dV, 2) + ' Mm³';
       subVolume.removeAttribute('hidden');
     } else {
       subVolume.setAttribute('hidden', '');
@@ -1687,7 +1681,10 @@ export function createUI(opts = {}) {
 
   /* ---------------- status / loading overlay ---------------- */
 
-  let overlayLive = true;     // overlay owns the status until the first setStatus(null)
+  // The overlay owns the status until the first setStatus(null). `splash: false` (arriving from
+  // another region) skips it: the map stays on screen and loading shows as a slim progress line.
+  let overlayLive = opts.splash !== false;
+  if (!overlayLive) overlay.setAttribute('hidden', '');
   let statusTimer = 0;
   let watchdog = 0;
   let overlayFade = 0;
@@ -1740,8 +1737,13 @@ export function createUI(opts = {}) {
     }
   }
 
-  function showLine(text, timeout) {
-    statusLine.textContent = text;
+  function showLine(text, timeout, progress) {
+    statusLine.replaceChildren(document.createTextNode(text));
+    if (Number.isFinite(progress)) {
+      const track = h('span', 'fv-status-bar'), fill = h('span', 'fv-status-fill');
+      fill.style.width = Math.round(Math.min(1, Math.max(0, progress)) * 100) + '%';
+      add(track, fill); add(statusLine, track);
+    }
     statusLine.classList.add('fv-status--on');
     clearTimeout(statusTimer);
     if (Number.isFinite(timeout) && timeout > 0) {
@@ -1789,7 +1791,7 @@ export function createUI(opts = {}) {
       armWatchdog();
     } else {
       if (overlayLive) hideOverlay();
-      if (text) showLine(text, o.timeout);
+      if (text) showLine(text, o.timeout, o.progress);
       else hideLine();
     }
   }
@@ -1852,5 +1854,9 @@ export function createUI(opts = {}) {
   return {
     setStats, setQuery, setStatus, gui, state, setMeta: applyMeta, setPopulationMeta, setBasemapStatus, setSceneLocator, refresh, dispose, root,
     setTab, setUiHidden, get tab() { return currentTab; },
+    /** Layout zones feature modules mount into (e.g. the series timeline goes in `bc`). */
+    zones: { tl: zoneTL, tr: zoneTR, bl: zoneBL, br: zoneBR, bc: zoneBC },
+    /** 'map' (globe / Australia: navigation only) or 'scene' (inside a region). */
+    setMode(mode) { root.classList.toggle('fv-mode-map', mode === 'map'); },
   };
 }

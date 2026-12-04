@@ -1,0 +1,85 @@
+{
+ "schemaVersion": 2,
+ "id": "menindee",
+ "kind": "series",
+ "title": "Menindee Lakes \u2014 2020\u20132026 storage (ProVaS)",
+ "crs": "EPSG:3857",
+ "bounds": [
+  15816493.33836013,
+  -3841771.1425556364,
+  15873969.041114228,
+  -3786372.198592459
+ ],
+ "centre": [
+  142.34013,
+  -32.38589
+ ],
+ "overview": {
+  "base": "overview/",
+  "meta": "meta.json",
+  "resolutionMetres": 23.7,
+  "files": {
+   "terrain": "terrain.webp",
+   "need": "need.webp",
+   "wsurf": "wsurf.webp"
+  }
+ },
+ "attribution": {
+  "depth": "ProVaS estimate per Sentinel-2 date",
+  "dem": "NSW / Geoscience Australia DEM, 20 m (AHD)",
+  "imagery": "Copernicus Sentinel-2 L1C true colour, same date",
+  "truth": "BOM Water Data Online daily storage level and volume (425021-425023)"
+ },
+ "build": "20261204071537",
+ "context": false,
+ "ui": {
+  "short": "Menindee",
+  "eyebrow": "Menindee Lakes \u00b7 NSW \u00b7 2020\u20132026",
+  "title": "Menindee Lakes 3D Storage Viewer",
+  "subtitle": "ProVaS \u00b7 50 Sentinel-2 dates",
+  "srcLine": "Depth: ProVaS \u00b7 Terrain (DEM): 20 m (AHD) \u00b7 Imagery: Sentinel-2 of each date",
+  "statsTitle": "Menindee water statistics",
+  "about": [
+   [
+    "Depth layer",
+    " \u2014 ProVaS estimate for each Sentinel-2 date; the terrain shows that date's image. Pick a date on the timeline."
+   ],
+   [
+    "Time series",
+    " \u2014 points: ProVaS estimate with its 90% confidence interval for each satellite date; line: BOM daily gauge record (425021-425023). Hover a date to see its image."
+   ]
+  ]
+ },
+ "view": {
+  "vertExag": 30,
+  "drapeOpacity": 0.4,
+  "drapeSaturation": 0.5,
+  "camera": {
+   "heading_deg": 325,
+   "tilt_deg": 42,
+   "range_km": 80,
+   "shift_km": 13
+  }
+ },
+ "series": {
+  "base": "dates/",
+  "default": "2023-01-03",
+  "files": {
+   "resid": "resid.webp",
+   "wsurf": "wsurf.webp",
+   "imagery": "imagery.jpg",
+   "thumb": "thumb.jpg"
+  },
+  "truth": "truth.json",
+  "lakes": [
+   "menindee",
+   "pamamaroo",
+   "cawndilla"
+  ],
+  "lakeLabels": {
+   "menindee": "Lake Menindee",
+   "pamamaroo": "Lake Pamamaroo",
+   "cawndilla": "Lake Cawndilla"
+  }
+ }
+}

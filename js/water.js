@@ -24,6 +24,7 @@
  */
 
 import * as THREE from 'three';
+import { waterArrays } from './core/mesh-arrays.js';
 
 /* Dataset extent (data/meta.json). Used only as defaults. */
 const DEFAULT_EW = 39230.0;
@@ -44,44 +45,11 @@ const DEFAULT_EH = 36414.1748046875;
  * @returns {THREE.BufferGeometry}
  */
 export function createWaterGeometry(nx = 768, ny = 713, EW = DEFAULT_EW, EH = DEFAULT_EH) {
-  const gx = Math.max(2, Math.floor(nx) | 0);
-  const gy = Math.max(2, Math.floor(ny) | 0);
-  const count = gx * gy;
+  return waterGeometryFromArrays(waterArrays(nx, ny, EW, EH), EW, EH);
+}
 
-  const positions = new Float32Array(count * 3);
-  const uvs = new Float32Array(count * 2);
-
-  for (let j = 0; j < gy; j++) {
-    const v = j / (gy - 1);
-    const z = (v - 0.5) * EH;           // v = 0 -> z = -EH/2 (north)
-    for (let i = 0; i < gx; i++) {
-      const u = i / (gx - 1);
-      const x = (u - 0.5) * EW;         // u = 0 -> x = -EW/2 (west)
-      const k = j * gx + i;
-      positions[k * 3] = x;
-      positions[k * 3 + 1] = 0.0;
-      positions[k * 3 + 2] = z;
-      uvs[k * 2] = u;
-      uvs[k * 2 + 1] = v;
-    }
-  }
-
-  // 768*713 vertices > 65535, so 32-bit indices (always available on WebGL2).
-  const quads = (gx - 1) * (gy - 1);
-  const index = new Uint32Array(quads * 6);
-  let p = 0;
-  for (let j = 0; j < gy - 1; j++) {
-    for (let i = 0; i < gx - 1; i++) {
-      const a = j * gx + i;
-      const b = a + 1;
-      const c = a + gx;
-      const d = c + 1;
-      // (a, c, b) winds counter-clockwise seen from +Y, i.e. the front face points up.
-      index[p++] = a; index[p++] = c; index[p++] = b;
-      index[p++] = b; index[p++] = c; index[p++] = d;
-    }
-  }
-
+/** BufferGeometry from waterArrays() output (built here or in the mesh worker). */
+export function waterGeometryFromArrays({ positions, uvs, index, gx, gy }, EW = DEFAULT_EW, EH = DEFAULT_EH) {
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
   geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
@@ -157,6 +125,14 @@ uniform float uWaterOffset;
 uniform float uVertExag;
 uniform float uWaveAmp;
 uniform float uSeaLevel;
+// UV transforms (xy scale, zw offset). The overview mesh uses the identity; a native-resolution
+// detail tile maps its own uv to its tile textures (local: terrain, flags) and to the overview
+// textures (global: water surface, coastal blend).
+uniform vec4 uLocalUV;
+uniform vec4 uGlobalUV;
+uniform sampler2D tEdge;      // edge taper (terrain.js edgeUniforms): heights ease to the map datum
+uniform float uEdgeDatum;
+uniform float uEdgeOn;
 
 varying vec2  vUv;
 varying vec3  vWorld;         // rendered world position (y is vertically exaggerated)
@@ -175,10 +151,12 @@ float flagSea(vec2 uv) {
 
 void main() {
   vUv = uv;
+  vec2 lUv = uv * uLocalUV.xy + uLocalUV.zw;
+  vec2 gUv = uv * uGlobalUV.xy + uGlobalUV.zw;
 
-  float W   = texture2D(tWsurf, uv).r;           // base water surface, m
-  float G   = texture2D(tTerrain, uv).r;         // ground, m
-  float sea = clamp(texture2D(tSea, uv).r, 0.0, 1.0);
+  float W   = texture2D(tWsurf, gUv).r;          // base water surface, m
+  float G   = texture2D(tTerrain, lUv).r;        // ground, m
+  float sea = clamp(texture2D(tSea, gUv).r, 0.0, 1.0);
 
   // The slider raises the FLOOD only.  The ocean stays pinned at uSeaLevel; between them
   // the surface elevation is blended by the same coastal factor the fragment uses, so the
@@ -188,13 +166,17 @@ void main() {
   // below uSeaLevel.  Without this, a negative slider value pulls the coastal half of the
   // blend band down with the flood and strands ~500 m of "dry seabed" along the whole
   // coast.  The fragment stage applies the identical clamp so the two agree.
-  if (flagSea(uv) > 0.5) wsE = max(wsE, uSeaLevel);
+  if (flagSea(lUv) > 0.5) wsE = max(wsE, uSeaLevel);
   float depth = max(wsE - G, 0.0);
 
   // Kill the swell as the sheet gets thin, otherwise the waterline visibly breathes.
   float fade = smoothstep(0.05, 0.90, depth) * clamp(uWaveAmp, 0.0, 2.0);
   vec2 sg;
-  float y = (wsE + swell(position.xz, uTime, sea, sg) * fade) * uVertExag;
+  // world xz: a detail tile is an offset mesh, and its swell must continue the overview's pattern
+  vec2 wxz = (modelMatrix * vec4(position.x, 0.0, position.z, 1.0)).xz;
+  float yM = wsE + swell(wxz, uTime, sea, sg) * fade;
+  if (uEdgeOn > 0.5) yM = uEdgeDatum + (yM - uEdgeDatum) * texture2D(tEdge, gUv).r;
+  float y = yM * uVertExag;
 
   vec4 wp = modelMatrix * vec4(position.x, y, position.z, 1.0);
   vWorld  = wp.xyz;
@@ -216,6 +198,10 @@ const FRAG = /* glsl */`
 ` + (HAS_CUBE_UV ? '#include <cube_uv_reflection_fragment>\n' : '') + /* glsl */`
 uniform sampler2D tTerrain;
 uniform sampler2D tNeed;
+uniform vec4 uLocalUV;            // see the vertex stage
+uniform vec4 uGlobalUV;
+uniform sampler2D tDetailMask;    // overview only: 1 where a detail tile draws this area itself
+uniform float uUseDetailMask;
 uniform sampler2D tWsurf;
 uniform sampler2D tFlags;
 uniform sampler2D tSea;       // precomputed coastal blend: 0 flood, 1 open sea
@@ -413,16 +399,18 @@ vec3 srgbToLinear(vec3 c) {
 
 void main() {
   /* --- 1. data lookups, wet test ------------------------------------------------- */
-  float fl = flagsAt(vUv);
+  vec2 lUv = vUv * uLocalUV.xy + uLocalUV.zw;
+  vec2 gUv = vUv * uGlobalUV.xy + uGlobalUV.zw;
+  float fl = flagsAt(lUv);
   float isSea = bitOf(fl, 2.0);
 
-  float G    = texture2D(tTerrain, vUv).r;            // ground elevation, m
-  float need = texture2D(tNeed, vUv).r;               // connectivity fill level, m
-  float W    = texture2D(tWsurf, vUv).r;              // base water surface, m
+  float G    = texture2D(tTerrain, lUv).r;            // ground elevation, m
+  float need = texture2D(tNeed, lUv).r;               // connectivity fill level, m
+  float W    = texture2D(tWsurf, gUv).r;              // base water surface, m
   // One tap. data.js precomputes this field: blurring the binary sea flag in the shader
   // cost nine taps per stage, quantised to ninths (speckle along the beach) and, when
   // taken per vertex, followed the water-mesh triangulation as a zigzag surf line.
-  float sea  = clamp(texture2D(tSea, vUv).r, 0.0, 1.0);
+  float sea  = clamp(texture2D(tSea, gUv).r, 0.0, 1.0);
 
   float wsE   = mix(W + uWaterOffset, uSeaLevel, sea);
   wsE = (isSea > 0.5) ? max(wsE, uSeaLevel) : wsE;    // ocean is pinned, see vertex stage
@@ -441,7 +429,11 @@ void main() {
     // offset - need reproduces final_depth.tif to the bit at offset 0. Elsewhere fall back
     // to the coarse surface, floored by the same bound so the column can never go negative
     // where the wet test passed.
-    depth = mix(max(depth, uWaterOffset - need), uWaterOffset - need, bitOf(fl, 1.0));
+    // The wet/dry split follows the BILINEAR need field (its zero contour runs through cell
+    // interiors), not the nearest-sampled wet flag, so shorelines are smooth curves instead of
+    // the 25 m cell staircase. Inside the estimated extent (need <= 0) the column is exactly
+    // offset - need, which tapers to 0 at the shoreline.
+    depth = mix(max(depth, uWaterOffset - need), uWaterOffset - need, step(need, 0.0));
   }
 
   // Every screen-space derivative in this shader has to be taken HERE, before the first
@@ -453,11 +445,10 @@ void main() {
   float dw = fwidth(depth);                            // metres of depth across one pixel
 
   if (bitOf(fl, 4.0) > 0.5) discard;                  // outside the data footprint
+  if (uUseDetailMask > 0.5 && texture2D(tDetailMask, gUv).r > 0.5) discard;   // a detail tile draws it
   // Hydrological connectivity gates the flood; the ocean is wet by definition (its cells
   // may carry the "never floodable" sentinel in tNeed).
-  bool baseline = abs(uWaterOffset) < 0.0005;
-  bool publishedWet = bitOf(fl, 1.0) > 0.5;
-  bool wet = (isSea > 0.5 || (baseline ? publishedWet : uWaterOffset >= need)) && depth > 0.0;
+  bool wet = (isSea > 0.5 || uWaterOffset >= need) && depth > 0.0;
   if (!wet) discard;
 
   /* --- 2. manual depth test against the terrain pass ------------------------------ */
@@ -559,11 +550,14 @@ void main() {
   // whose colour is its own body radiance rather than a fill nobody measured.
   float clarity = sea * (1.0 - smoothstep(1.0, 5.0, depth));
   vec3 absorbHere = uAbsorb * mix(1.0, 0.16, clarity);
-  vec3 T = exp(-absorbHere * max(uTurbidity, 0.0) * absDepth);
+  // Optical depth is scaled to the region's colour ramp (tuned at 2.5 m): a 6 m reservoir then
+  // reads like a 2.5 m flood instead of going ink-black, and the depth legend stays meaningful.
+  float rampScale = 2.5 / max(uRampMax, 1e-3);
+  vec3 T = exp(-absorbHere * max(uTurbidity, 0.0) * absDepth * rampScale);
 
   vec3 amb = sampleEnv(vec3(0.0, 1.0, 0.0), 1.0) * uEnvIntensity;   // sky irradiance
   vec3 lit = amb * 0.55 + uSunColor * max(uSunDir.y, 0.0) * 0.55;
-  vec3 body = mix(BODY_SHALLOW, BODY_DEEP, smoothstep(0.10, 1.8, depth));
+  vec3 body = mix(BODY_SHALLOW, BODY_DEEP, smoothstep(0.10, 1.8, depth * rampScale));
   body = mix(body, BODY_SEA, sea) * lit;
   vec3 col = bottom * T + body * (1.0 - T);            // saturating single scatter
 
@@ -622,14 +616,14 @@ void main() {
   }
 
   /* --- 6b. hover highlight --------------------------------------------------------
-   * Hovering lights up only the connected body the pointer is in — one of HOTA's 247 pools
+   * Hovering lights up only the connected body the pointer is in — one connected water body
    * at Δ = 0, or whatever they have merged into at a higher water level — the way hovering
    * a feature highlights it in a GIS. main.js flood-fills that body and hands it over as a
    * mask; nothing here decides membership. The waterline does the visual work:
    * a bright rim traced along the whole boundary is what makes the extent readable at a
    * glance, far more than tinting the interior would. The interior only gets a small lift,
    * which also keeps the two bodies separable where they meet at the coast.          */
-  float hm = texture2D(tHoverMask, vUv).r;
+  float hm = texture2D(tHoverMask, gUv).r;
   float hl = uHoverStrength * hm;
   // Gated on the OUTLINE as well as the interior. Gating on hl alone meant the block only
   // ran where the centre texel was already inside the body, so the outer half of the mask's
@@ -637,10 +631,10 @@ void main() {
   float he = 0.0;
   if (uHoverStrength > 0.001) {
     he = max(
-      abs(texture2D(tHoverMask, vUv + vec2(uMaskTexel.x, 0.0)).r
-        - texture2D(tHoverMask, vUv - vec2(uMaskTexel.x, 0.0)).r),
-      abs(texture2D(tHoverMask, vUv + vec2(0.0, uMaskTexel.y)).r
-        - texture2D(tHoverMask, vUv - vec2(0.0, uMaskTexel.y)).r));
+      abs(texture2D(tHoverMask, gUv + vec2(uMaskTexel.x, 0.0)).r
+        - texture2D(tHoverMask, gUv - vec2(uMaskTexel.x, 0.0)).r),
+      abs(texture2D(tHoverMask, gUv + vec2(0.0, uMaskTexel.y)).r
+        - texture2D(tHoverMask, gUv - vec2(0.0, uMaskTexel.y)).r));
   }
   if (hl > 0.001 || he > 0.004) {
     col = mix(col, col * 1.20 + vec3(0.008, 0.026, 0.044) * lit, hl);
@@ -679,7 +673,7 @@ void main() {
              * smoothstep(-0.02, 0.08, uSunDir.y) * mix(1.0, 1.8, sea);
   col += uSunColor * spec * F * (1.0 - wash * 0.8);
 
-  /* --- 9. science mode: HOTA "Blues" depth ramp ----------------------------------- */
+  /* --- 9. science mode: "Blues" depth ramp ----------------------------------- */
   float sciMix = clamp(uScience, 0.0, 1.0);
   vec3 sciCol = vec3(0.0);
   if (sciMix > 0.001) {
@@ -814,7 +808,14 @@ export function createWaterMaterial(opts = {}) {
     // Must mirror main.js's blit grade exactly, or terrain and water drift apart in tone.
     uSaturation: { value: 1.22 },
     uContrast: { value: 1.10 },
-    uLift: { value: -0.012 }
+    uLift: { value: -0.012 },
+    uLocalUV: { value: new THREE.Vector4(1, 1, 0, 0) },
+    uGlobalUV: { value: new THREE.Vector4(1, 1, 0, 0) },
+    tDetailMask: { value: null },
+    uUseDetailMask: { value: 0 },
+    tEdge: { value: null },
+    uEdgeDatum: { value: 0 },
+    uEdgeOn: { value: 0 }
   };
 
   const material = new THREE.ShaderMaterial({
@@ -849,4 +850,39 @@ export function createWaterMaterial(opts = {}) {
 /** Convenience; main.js may equivalently set mat.uniforms.uTime.value directly. */
 export function updateWaterTime(mat, t) {
   if (mat && mat.uniforms && mat.uniforms.uTime) mat.uniforms.uTime.value = t;
+}
+
+/**
+ * Water material for one native-resolution detail tile. Every uniform object is SHARED with the
+ * overview material (time, slider offset, sun, scene colour/depth, coarse water surface...), so the
+ * tile follows the UI with no per-frame work; only the tile's own fine textures and UV transforms
+ * are new. Cloning the material instead would copy (and re-upload) every texture.
+ * @param {THREE.ShaderMaterial} base  the overview water material
+ * @param {object} t  { tTerrain, tNeed, tFlags, localUV: Vector4, globalUV: Vector4 }
+ */
+export function createWaterTileMaterial(base, t) {
+  const uniforms = {
+    ...base.uniforms,
+    tTerrain: { value: t.tTerrain },
+    tNeed: { value: t.tNeed },
+    tFlags: { value: t.tFlags },
+    uLocalUV: { value: t.localUV },
+    uGlobalUV: { value: t.globalUV },
+    uUseDetailMask: { value: 0 },
+  };
+  const m = new THREE.ShaderMaterial({
+    name: 'FloodWaterTileMaterial',
+    defines: { ...base.defines },
+    uniforms,
+    vertexShader: base.vertexShader,
+    fragmentShader: base.fragmentShader,
+    transparent: false,
+    depthWrite: false,
+    depthTest: false,
+    side: THREE.DoubleSide,
+    fog: false,
+    toneMapped: true,
+  });
+  m.envMap = base.envMap;
+  return m;
 }

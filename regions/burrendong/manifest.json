@@ -1,0 +1,86 @@
+{
+ "schemaVersion": 2,
+ "id": "burrendong",
+ "kind": "series",
+ "title": "Burrendong Dam \u2014 2020\u20132026 storage (ProVaS)",
+ "crs": "EPSG:3857",
+ "bounds": [
+  16591611.079371035,
+  -3881945.058618715,
+  16623408.10322822,
+  -3835988.4225751264
+ ],
+ "centre": [
+  149.1878,
+  -32.72581
+ ],
+ "overview": {
+  "base": "overview/",
+  "meta": "meta.json",
+  "resolutionMetres": 17.42,
+  "files": {
+   "terrain": "terrain.webp",
+   "need": "need.webp",
+   "wsurf": "wsurf.webp"
+  }
+ },
+ "attribution": {
+  "depth": "ProVaS estimate per Sentinel-2 date",
+  "dem": "NSW / Geoscience Australia DEM, 20 m (AHD)",
+  "imagery": "Copernicus Sentinel-2 L1C true colour, same date",
+  "truth": "BOM Water Data Online daily storage level and volume (421078)"
+ },
+ "build": "20261204071544",
+ "context": false,
+ "ui": {
+  "short": "Burrendong",
+  "eyebrow": "Burrendong Dam \u00b7 NSW \u00b7 2020\u20132026",
+  "title": "Burrendong Dam 3D Storage Viewer",
+  "subtitle": "ProVaS \u00b7 45 Sentinel-2 dates",
+  "srcLine": "Depth: ProVaS \u00b7 Terrain (DEM): 20 m (AHD) \u00b7 Imagery: Sentinel-2 of each date",
+  "statsTitle": "Burrendong water statistics",
+  "about": [
+   [
+    "Depth layer",
+    " \u2014 ProVaS estimate for each Sentinel-2 date, including the Macquarie River below the dam; the terrain shows that date's image. Pick a date on the timeline."
+   ],
+   [
+    "Time series",
+    " \u2014 points: ProVaS estimate with its 90% confidence interval for each satellite date; line: BOM daily record (421078). Hover a date to see its image."
+   ]
+  ]
+ },
+ "view": {
+  "vertExag": 4,
+  "drapeOpacity": 0.4,
+  "drapeSaturation": 0.5,
+  "sunElevation": 52,
+  "camera": {
+   "target_lonlat": [
+    149.17833,
+    -32.67517
+   ],
+   "heading_deg": 0,
+   "tilt_deg": 40,
+   "range_km": 36,
+   "shift_km": 2
+  }
+ },
+ "series": {
+  "base": "dates/",
+  "default": "2021-12-15",
+  "files": {
+   "resid": "resid.webp",
+   "wsurf": "wsurf.webp",
+   "imagery": "imagery.jpg",
+   "thumb": "thumb.jpg"
+  },
+  "truth": "truth.json",
+  "lakes": [
+   "reservoir"
+  ],
+  "lakeLabels": {
+   "reservoir": "Burrendong Dam"
+  }
+ }
+}

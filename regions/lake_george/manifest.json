@@ -1,0 +1,80 @@
+{
+ "schemaVersion": 2,
+ "id": "lake_george",
+ "kind": "series",
+ "title": "Lake George \u2014 2019\u20132026 water (ProVaS)",
+ "crs": "EPSG:3857",
+ "bounds": [
+  16626090.343373131,
+  -4195046.563056716,
+  16645290.147645336,
+  -4157828.1924704597
+ ],
+ "centre": [
+  149.44095,
+  -35.09234
+ ],
+ "overview": {
+  "base": "overview/",
+  "meta": "meta.json",
+  "resolutionMetres": 15.34,
+  "files": {
+   "terrain": "terrain.webp",
+   "need": "need.webp",
+   "wsurf": "wsurf.webp"
+  }
+ },
+ "attribution": {
+  "depth": "ProVaS estimate per Sentinel-2 date",
+  "dem": "NSW / Geoscience Australia DEM, 10 m (AHD)",
+  "imagery": "Copernicus Sentinel-2 L1C true colour, same date"
+ },
+ "build": "20261204071550",
+ "context": false,
+ "ui": {
+  "short": "Lake George",
+  "eyebrow": "Lake George (Weereewa) \u00b7 NSW \u00b7 2019\u20132026",
+  "title": "Lake George 3D Water Viewer",
+  "subtitle": "ProVaS \u00b7 22 Sentinel-2 dates",
+  "srcLine": "Depth: ProVaS \u00b7 Terrain (DEM): 10 m (AHD) \u00b7 Imagery: Sentinel-2 of each date",
+  "statsTitle": "Lake George water statistics",
+  "about": [
+   [
+    "Depth layer",
+    " \u2014 ProVaS estimate for each Sentinel-2 date; the terrain shows that date's image. Lake George is a shallow closed lake that fills and dries with the climate."
+   ],
+   [
+    "Time series",
+    " \u2014 points: ProVaS estimate with its 90% confidence interval for each satellite date. Hover a date to see its image."
+   ]
+  ]
+ },
+ "view": {
+  "vertExag": 8,
+  "drapeOpacity": 0.4,
+  "drapeSaturation": 0.5,
+  "camera": {
+   "heading_deg": 280,
+   "tilt_deg": 48,
+   "range_km": 46,
+   "shift_km": 0
+  }
+ },
+ "series": {
+  "base": "dates/",
+  "default": "2023-01-09",
+  "files": {
+   "resid": "resid.webp",
+   "wsurf": "wsurf.webp",
+   "imagery": "imagery.jpg",
+   "thumb": "thumb.jpg"
+  },
+  "truth": "truth.json",
+  "lakes": [
+   "lake_george"
+  ],
+  "lakeLabels": {
+   "lake_george": "Lake George"
+  }
+ }
+}

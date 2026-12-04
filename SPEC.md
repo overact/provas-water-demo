@@ -58,8 +58,8 @@ bool  wet    = (uWaterOffset >= need) && (depth > 0.0);
 ```
 
 `uWaterOffset` (metres, GUI range −3 … +5, default 0) is the ONLY thing the water-level
-slider changes. At `uWaterOffset == 0` the wet set reproduces the published HOTA
-inundation exactly, and `depth` equals HOTA's `final_depth.tif` exactly.
+slider changes. At `uWaterOffset == 0` the wet set reproduces the ProVaS estimate
+exactly, and `depth` equals the ProVaS depth on the display grid.
 
 ## 3. Render architecture (implemented in `main.js`, relied on by `water.js`)
 
@@ -111,7 +111,7 @@ uVertExag        float   1…30      (vertical exaggeration; y = elev * uVertExa
 uWaveAmp         float   0…2       ripple strength multiplier, default 1
 uTurbidity       float   0.05…1.5  Beer–Lambert extinction scale, default 1
 uFoam            float   0…1       shoreline foam strength, default 1
-uScience         float   0 or 1    0 = photoreal, 1 = HOTA Blues depth ramp
+uScience         float   0 or 1    0 = photoreal, 1 = Blues depth ramp
 uRampMax         float   2.5       depth (m) that maps to the top of the Blues ramp
 uSunDir          vec3    normalised, world space
 uSunColor        vec3
