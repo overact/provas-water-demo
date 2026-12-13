@@ -30,13 +30,13 @@
   "imagery": "Copernicus Sentinel-2 L1C true colour, same date",
   "truth": "BOM Water Data Online daily storage level and volume (425021-425023)"
  },
- "build": "20261204071537",
+ "build": "20261213223636",
  "context": false,
  "ui": {
   "short": "Menindee",
   "eyebrow": "Menindee Lakes \u00b7 NSW \u00b7 2020\u20132026",
   "title": "Menindee Lakes 3D Storage Viewer",
-  "subtitle": "ProVaS \u00b7 50 Sentinel-2 dates",
+  "subtitle": "ProVaS \u00b7 56 Sentinel-2 dates",
   "srcLine": "Depth: ProVaS \u00b7 Terrain (DEM): 20 m (AHD) \u00b7 Imagery: Sentinel-2 of each date",
   "statsTitle": "Menindee water statistics",
   "about": [
