@@ -4,8 +4,41 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>ProVaS 3D demo — Australian floods &amp; water storage</title>
-<meta name="description" content="Interactive true-3D flood visualisation of Kempsey, NSW, built from ProVaS flood depth and a LiDAR DEM.">
+<meta name="description" content="Water depth in 3D from satellite images and terrain: the March 2021 Kempsey flood, and the storage of the Menindee Lakes, Burrendong Dam and Lake George since 2019.">
+<meta property="og:type" content="website">
+<meta property="og:title" content="ProVaS 3D demo — Australian floods &amp; water storage">
+<meta property="og:description" content="Water depth in 3D from satellite images and terrain. Kempsey, Menindee Lakes, Burrendong Dam, Lake George.">
+<meta property="og:url" content="https://overact.github.io/provas-water-demo/">
+<meta property="og:image" content="https://overact.github.io/provas-water-demo/data/share.jpg">
+<meta name="twitter:card" content="summary_large_image">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%23102030'/%3E%3Cpath d='M2 21h28v9H2z' fill='%232171b5'/%3E%3Cpath d='M2 21l7-6 6 4 8-9 9 7v3z' fill='%236b7a5a'/%3E%3Cpath d='M2 24q4-2 7 0t7 0 7 0 7 0v6H2z' fill='%234292c6' opacity='.85'/%3E%3C/svg%3E">
+<style>
+/* First paint (before any script or style.css): a still picture of the opening map, framed exactly
+   like the live map that replaces it (js/main.js frameMapBounds, js/basemap-transform.js AUSTRALIA_BOUNDS). */
+html, body { margin: 0; height: 100%; background: #1c1d1e; }
+#fv-poster, #fv-home { display: none; }
+.fv-landing #fv-poster { display: block; position: fixed; inset: 0; z-index: 0; overflow: hidden; pointer-events: none;
+  background: #12203a; transition: opacity .6s ease; }
+#fv-poster.fv-poster--out { opacity: 0; }
+#fv-poster img { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); aspect-ratio: 13 / 12.6;
+  width: min(244.92vh, 225.66vw); }
+@supports (height: 1dvh) { #fv-poster img { width: min(244.92dvh, 225.66vw); } }
+#fv-poster p { position: absolute; right: 8px; bottom: 4px; margin: 0; padding: 2px 5px; border-radius: 3px;
+  background: rgba(255, 255, 255, .9); color: #17212a; font: 10px/14px system-ui, sans-serif; }
+.fv-home-on #fv-home { display: block; position: fixed; z-index: 11; left: 14px; top: 14px; width: 272px; box-sizing: border-box;
+  padding: 14px 14px 10px; border: 1px solid rgba(255, 255, 255, .14); border-radius: 6px; background: rgba(34, 34, 33, .9);
+  box-shadow: 0 2px 10px rgba(0, 0, 0, .3); color: #f1f0ed; font: 13px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+#fv-home h1 { margin: 2px 0 4px; font-size: 18px; line-height: 1.25; font-weight: 680; }
+#fv-home p { margin: 0; color: rgba(241, 240, 237, .74); }
+#fv-home .fv-home-eyebrow { color: rgba(241, 240, 237, .6); font-size: 11.5px; }
+#fv-home .fv-home-list { min-height: 176px; margin-top: 10px; }
+</style>
+<script>
+(function () {
+  var q = new URLSearchParams(location.search), d = document.documentElement.classList;
+  if (!q.has('cam') && q.get('start') !== 'scene' && q.get('once') !== '1' && q.get('arrive') !== '1') d.add('fv-landing', 'fv-home-on');
+})();
+</script>
 <link rel="stylesheet" href="./style.css">
 <script type="importmap">
 {
@@ -15,8 +48,53 @@
   }
 }
 </script>
+<!-- all modules at once instead of one import level at a time -->
+<link rel="modulepreload" href="./vendor/three/three.module.js">
+<link rel="modulepreload" href="./vendor/three/three.core.js">
+<link rel="modulepreload" href="./vendor/three/addons/controls/MapControls.js">
+<link rel="modulepreload" href="./vendor/three/addons/controls/OrbitControls.js">
+<link rel="modulepreload" href="./vendor/three/addons/objects/Sky.js">
+<link rel="modulepreload" href="./js/basemap-transform.js">
+<link rel="modulepreload" href="./js/basemap.js">
+<link rel="modulepreload" href="./js/camera/tour.js">
+<link rel="modulepreload" href="./js/context-layers.js">
+<link rel="modulepreload" href="./js/core/assets.js">
+<link rel="modulepreload" href="./js/core/codec.js">
+<link rel="modulepreload" href="./js/core/grade.js">
+<link rel="modulepreload" href="./js/core/mesh-arrays.js">
+<link rel="modulepreload" href="./js/core/mesh-client.js">
+<link rel="modulepreload" href="./js/data.js">
+<link rel="modulepreload" href="./js/event/gauges.js">
+<link rel="modulepreload" href="./js/flood-depth.js">
+<link rel="modulepreload" href="./js/legend-probe.js">
+<link rel="modulepreload" href="./js/lod/detail-tiles.js">
+<link rel="modulepreload" href="./js/lod/region.js">
+<link rel="modulepreload" href="./js/main.js">
+<link rel="modulepreload" href="./js/map/home.js">
+<link rel="modulepreload" href="./js/ui/pass-wheel.js">
+<link rel="modulepreload" href="./js/map/map-labels.js">
+<link rel="modulepreload" href="./js/map/region-picker.js">
+<link rel="modulepreload" href="./js/population-grid.js">
+<link rel="modulepreload" href="./js/population-style.js">
+<link rel="modulepreload" href="./js/regions/registry.js">
+<link rel="modulepreload" href="./js/series/date-layer.js">
+<link rel="modulepreload" href="./js/series/date-math.js">
+<link rel="modulepreload" href="./js/series/imagery-frame.js">
+<link rel="modulepreload" href="./js/series/timeline.js">
+<link rel="modulepreload" href="./js/terrain.js">
+<link rel="modulepreload" href="./js/ui.js">
+<link rel="modulepreload" href="./js/ui/floating-panel.js">
+<link rel="modulepreload" href="./js/water.js">
+<link rel="preload" as="script" href="./vendor/cesium/Cesium.js">
 </head>
 <body>
+<div id="fv-poster" aria-hidden="true"><img src="./data/landing-map.webp" alt="" fetchpriority="high"><p>Sentinel-2 cloudless by EOX (modified Copernicus Sentinel data 2024)</p></div>
+<section id="fv-home" aria-label="Choose a region">
+  <div class="fv-home-eyebrow">ProVaS 3D demo</div>
+  <h1>Australian floods &amp; water storage</h1>
+  <p>Water depth in 3D, from satellite images and terrain. Choose a region:</p>
+  <div class="fv-home-list"></div>
+</section>
 <noscript><p style="color:#fff;font:14px system-ui;padding:2rem">This viewer requires JavaScript and WebGL2.</p></noscript>
 <script>
 if (location.protocol === 'file:') {

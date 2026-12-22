@@ -3,7 +3,7 @@
  *
  * Chart rules (project display policy):
  *   - ProVaS estimates are POINTS with vertical 90% CI bars, never joined by lines (dates are sparse);
- *   - the truth is the continuous official gauge curve (BOM daily), drawn as published (no marks);
+ *   - the truth is the continuous official daily gauge curve, drawn without marks; the legend names its source;
  *   - hovering a date shows that date's Sentinel-2 image beside the panel, so a viewer can check
  *     the water directly;
  *   - no error metrics are computed or shown.
@@ -30,17 +30,23 @@ function svg(tag, attrs = {}, parent) {
   return e;
 }
 const t = (d) => Date.parse(d + 'T00:00:00Z');
-const fmt = (v) => (v == null || !Number.isFinite(v) ? '—' : v.toFixed(2));
+/** Volumes to about three figures, levels to the centimetre. */
+const fmt = (v, metric = 'wse') => {
+  if (v == null || !Number.isFinite(v)) return '—';
+  return v.toFixed(metric === 'wse' ? 2 : Math.abs(v) >= 100 ? 0 : 1);
+};
+const TIP_MAX = 250, TIP_MIN = 160;   // px, width of the hover card
+const SETTLE_MS = 140;              // a dragged slider loads the date it stops on, not every date it passes
 const fmtDate = (d) => new Date(t(d)).toLocaleDateString('en-AU', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
 
-export function createTimeline({ mount, manifest, meta, truth, initialDate, onDate, thumbUrl = null, onHover = null,
+export function createTimeline({ mount, manifest, meta, truth, initialDate, onDate, onPreview = null, thumbUrl = null, onHover = null,
                                 thumbRotate = 0, levelToggle = null }) {
   const lakes = manifest.series.lakes;
   const labels = manifest.series.lakeLabels || {};
   const dates = meta.dates.map((d) => d.date);
   const byDate = new Map(meta.dates.map((d) => [d.date, d]));
   let lake = lakes[0], metric = 'volume', current = initialDate || dates[dates.length - 1];
-  let busy = false, playing = null;
+  let request = 0, settle = 0, shown = current, playing = null;   // shown: the date the scene shows
 
   // ---- DOM -------------------------------------------------------------------------------
   const root = el('section', 'fv-panel fv-timeline');
@@ -89,12 +95,12 @@ export function createTimeline({ mount, manifest, meta, truth, initialDate, onDa
   slider.setAttribute('aria-label', 'Image date');
   const readout = el('div', 'fv-tl-readout');
   const legend = el('div', 'fv-tl-legend');
-  legend.innerHTML = '<span class="fv-tl-k fv-tl-k--est"></span>ProVaS estimate · 90% CI'
-    + (hasTruth ? '<span class="fv-tl-k fv-tl-k--truth"></span>Gauge (BOM, daily)' : '<span>No gauge on this lake</span>')
+  legend.innerHTML = '<span class="fv-tl-key"><i class="fv-tl-k fv-tl-k--est"></i>ProVaS estimate · 90% CI</span>'
+    + (hasTruth ? '<span class="fv-tl-key"><i class="fv-tl-k fv-tl-k--truth"></i><span class="fv-tl-source"></span></span>' : '<span>No gauge on this lake</span>')
     + '<span class="fv-tl-hint">Hover a date for its satellite image</span>';
   root.append(head, chartBox, slider, readout, legend, tip);
   mount.prepend(root);
-  const small = typeof matchMedia === 'function' && matchMedia('(max-width: 760px)').matches;
+  const small = typeof matchMedia === 'function' && matchMedia('(max-width: 760px), (max-height: 480px)').matches;
   const setChart = (open) => {
     root.classList.toggle('fv-tl--nochart', !open);
     chartToggle.setAttribute('aria-expanded', String(open));
@@ -161,12 +167,12 @@ export function createTimeline({ mount, manifest, meta, truth, initialDate, onDa
     const step = niceStep((vmax - vmin) / 4);
     for (let v = Math.ceil(vmin / step) * step; v <= vmax; v += step) {
       svg('line', { x1: PAD.l, x2: W - PAD.r, y1: ys(v), y2: ys(v), class: 'fv-tl-grid' }, g);
-      svg('text', { x: PAD.l - 5, y: ys(v) + 3, 'text-anchor': 'end' }, g).textContent = +v.toFixed(2);
+      if (ys(v) > PAD.t + 14) svg('text', { x: PAD.l - 5, y: ys(v) + 3, 'text-anchor': 'end' }, g).textContent = +v.toFixed(2);   // clear of the unit
     }
     for (let y = new Date(tmin).getUTCFullYear() + 1; Date.UTC(y, 0, 1) < tmax; y++) {
       const x = xs(Date.UTC(y, 0, 1));
       svg('line', { x1: x, x2: x, y1: PAD.t, y2: H - PAD.b, class: 'fv-tl-grid' }, g);
-      svg('text', { x: x + 3, y: H - 6 }, g).textContent = y;
+      if (x + 30 <= W) svg('text', { x: x + 3, y: H - 6 }, g).textContent = y;      // no half-cut last year
     }
     svg('text', { x: 4, y: PAD.t + 8, class: 'fv-tl-unit' }, g).textContent = METRICS[metric].unit;
 
@@ -200,19 +206,45 @@ export function createTimeline({ mount, manifest, meta, truth, initialDate, onDa
     readout.replaceChildren();
     if (metric === 'wse' && lake === 'total') return;
     const est = el('span', 'fv-tl-est-val');
-    est.textContent = e ? `ProVaS ${fmt(e.est)} ${m.unit} · 90% CI ${fmt(e.ci90[0])}–${fmt(e.ci90[1])}` : 'ProVaS —';
+    est.textContent = e ? `ProVaS ${fmt(e.est, metric)} ${m.unit} · 90% CI ${fmt(e.ci90[0], metric)}–${fmt(e.ci90[1], metric)}` : 'ProVaS —';
     const tr = el('span', 'fv-tl-truth-val');
-    tr.textContent = hasTruth ? `Gauge ${fmt(truthAt(current))} ${m.unit}` : '';
+    tr.textContent = hasTruth ? `Gauge ${fmt(truthAt(current), metric)} ${m.unit}` : '';
     readout.append(est, tr);
   }
 
   // ---- interaction -----------------------------------------------------------------------
-  async function select(d) {
-    if (!d || d === current && !busy) { updateReadout(); draw(); return; }
-    current = d;
-    updateReadout(); draw();
-    busy = true; root.classList.add('fv-tl--busy');
-    try { await onDate(d); } finally { busy = false; root.classList.remove('fv-tl--busy'); }
+  /** Whose record the line is: per lake (truth.sources), all of them for the total. */
+  const sourceLbl = legend.querySelector('.fv-tl-source');
+  function updateSource() {
+    if (!sourceLbl) return;
+    const from = (lake === 'total' ? lakes : [lake]).map((id) => (truth.sources || {})[id]).filter(Boolean);
+    sourceLbl.textContent = `Gauge (${[...new Set(from), 'daily'].join(', ')})`;
+  }
+  updateSource();
+
+  /** Move the marker and the numbers to a date; the scene follows with load(). */
+  function mark(d) { current = d; updateReadout(); draw(); }
+  const setBusy = (on) => { root.classList.toggle('fv-tl--busy', on); root.setAttribute('aria-busy', String(on)); };
+  async function load() {
+    clearTimeout(settle); settle = 0;
+    const d = current, mine = ++request;            // a newer request takes over the busy state
+    if (d === shown) { setBusy(false); return; }
+    setBusy(true);
+    try { if (await onDate(d) !== false) shown = d; }
+    catch (e) { console.warn('[timeline]', d, e.message); }
+    finally { if (mine === request) setBusy(false); }
+  }
+  function select(d) {
+    if (d) mark(d);
+    return load();
+  }
+  function scrub(d) {
+    stopPlay();
+    if (!d || d === current) return;
+    mark(d);
+    if (onPreview) onPreview(d);
+    clearTimeout(settle);
+    settle = setTimeout(load, SETTLE_MS);
   }
   const PLAY_GAP_MS = 500;            // pause between frames once a date has loaded
   function stopPlay() {
@@ -224,8 +256,9 @@ export function createTimeline({ mount, manifest, meta, truth, initialDate, onDa
   const step = (k) => pick(dates[Math.max(0, Math.min(dates.length - 1, dates.indexOf(current) + k))]);
   prev.addEventListener('click', () => step(-1));
   next.addEventListener('click', () => step(1));
-  slider.addEventListener('input', () => pick(dates[+slider.value]));
-  lakeSel.addEventListener('change', () => { lake = lakeSel.value; updateReadout(); draw(); });
+  slider.addEventListener('input', () => scrub(dates[+slider.value]));
+  slider.addEventListener('change', () => { if (settle) load(); });       // released: no need to wait
+  lakeSel.addEventListener('change', () => { lake = lakeSel.value; updateSource(); updateReadout(); draw(); });
   metricSel.addEventListener('change', () => { metric = metricSel.value; updateReadout(); draw(); });
   play.addEventListener('click', () => {
     if (playing) { stopPlay(); return; }
@@ -244,7 +277,7 @@ export function createTimeline({ mount, manifest, meta, truth, initialDate, onDa
     return bd < 14 ? best : null;
   }
   chart.addEventListener('click', (ev) => { const d = nearest(ev.clientX); if (d) pick(d); });
-  // hover card beside the panel (left if there is room, else right, else above): the date's
+  // hover card to the left of the panel (narrow window: at the left screen edge, above it): the date's
   // satellite image + estimate + gauge, without covering the scene above the timeline
   const tipImg = el('img', 'fv-tl-tip-img'); tipImg.alt = ''; tipImg.decoding = 'async';
   if (thumbRotate) tipImg.style.transform = `rotate(${thumbRotate}deg)`;   // square box: a CSS turn is enough
@@ -260,15 +293,15 @@ export function createTimeline({ mount, manifest, meta, truth, initialDate, onDa
       const m = METRICS[metric];
       tipHead.textContent = `${fmtDate(d)} · Sentinel-2`;
       if (thumbUrl) tipImg.src = thumbUrl(d);
-      tipEst.textContent = `ProVaS ${fmt(e.est)} ${m.unit}\n90% CI ${fmt(e.ci90[0])}–${fmt(e.ci90[1])}`;
-      tipGauge.textContent = hasTruth ? `Gauge ${fmt(truthAt(d))} ${m.unit}` : '';
+      tipEst.textContent = `ProVaS ${fmt(e.est, metric)} ${m.unit}\n90% CI ${fmt(e.ci90[0], metric)}–${fmt(e.ci90[1], metric)}`;
+      tipGauge.textContent = hasTruth ? `Gauge ${fmt(truthAt(d), metric)} ${m.unit}` : '';
     }
     tip.hidden = false;
-    const r = root.getBoundingClientRect(), tw = tip.offsetWidth || 250, gap = 10;
-    const side = r.left >= tw + gap + 8 ? 'left' : innerWidth - r.right >= tw + gap + 8 ? 'right' : 'above';
-    tip.dataset.side = side;
-    tip.style.left = side === 'left' ? `${-tw - gap}px` : side === 'right' ? `${r.width + gap}px`
-      : `${Math.min(r.width - tw, Math.max(0, chartBox.offsetLeft + xs(t(d)) - tw / 2))}px`;
+    const r = root.getBoundingClientRect(), gap = 10, edge = 8, room = r.left - gap - edge;
+    const beside = room >= TIP_MIN, tw = beside ? Math.min(TIP_MAX, room) : TIP_MIN;
+    tip.dataset.side = beside ? 'left' : 'above';
+    tip.style.width = tw + 'px';
+    tip.style.left = `${beside ? -tw - gap : edge - r.left}px`;
   });
   chart.addEventListener('mouseleave', () => { tip.hidden = true; if (tipDate && onHover) onHover(null); tipDate = null; });
   const onKey = (ev) => {
@@ -286,6 +319,6 @@ export function createTimeline({ mount, manifest, meta, truth, initialDate, onDa
     get date() { return current; },
     get playing() { return !!playing; },
     setDate: select,
-    dispose() { ro.disconnect(); removeEventListener('keydown', onKey); if (playing) clearTimeout(playing); root.remove(); },
+    dispose() { ro.disconnect(); removeEventListener('keydown', onKey); clearTimeout(settle); if (playing) clearTimeout(playing); playing = null; root.remove(); },
   };
 }

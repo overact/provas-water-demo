@@ -45,7 +45,7 @@ async function loadStateVectors(C, scene) {
   }
 }
 
-export async function createBasemap({ meta, onStatus = () => {} }) {
+export async function createBasemap({ meta, onStatus = () => {}, onFirstView = () => {} }) {
   const [C, config] = await Promise.all([loadCesium(), fetch(new URL('../data/basemap.json?v=4', import.meta.url), { cache: 'no-cache' })
     .then(response => { if (!response.ok) throw new Error('Basemap configuration unavailable'); return response.json(); })]);
   const container = document.createElement('div');
@@ -130,7 +130,9 @@ export async function createBasemap({ meta, onStatus = () => {} }) {
       console.warn('[flood-basemap]', error.message);
     });
     scene.postRender.addEventListener(() => { renderedFrames++; });
+    let firstView = false;              // every tile of the opening view is drawn (or cannot be)
     scene.globe.tileLoadProgressEvent.addEventListener((pending) => {
+      if (!pending && !firstView) { firstView = true; requestAnimationFrame(() => requestAnimationFrame(onFirstView)); }
       if (!tileError) onStatus(pending ? 'Loading map tiles…' : 'Global basemap · ' + config.name, pending ? 'loading' : 'ready');
     });
     widget.resolutionScale = 1;

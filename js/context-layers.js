@@ -21,6 +21,8 @@ const DEFAULT_FILES = {
   population: 'population_worldpop_2021.json',
 };
 
+const ROAD_COLOR = 0x14171a, ROAD_UNPAVED = 0x4a3a26, ROAD_CASING = 0x6d6a63;   // legend: --roads swatch in style.css
+
 const ROAD_WIDTH = {
   // Cartographic display widths: wider than engineering widths so roads remain
   // legible at the overview scale of a 39 km flood scene.
@@ -64,7 +66,7 @@ function roadSurfaceColor(feature) {
   const surface = String(feature.surface || '').toLowerCase();
   const unpaved = new Set(['unpaved', 'gravel', 'fine_gravel', 'ground', 'dirt', 'earth',
     'sand', 'mud', 'compacted', 'grass', 'woodchips']);
-  return unpaved.has(surface) ? new THREE.Color(0xbca17a) : new THREE.Color(0xe8eef2);
+  return new THREE.Color(unpaved.has(surface) ? ROAD_UNPAVED : ROAD_COLOR);
 }
 
 function samePoint(a, b) {
@@ -152,7 +154,7 @@ function ribbonGeometry(features, layer, widthFor, yOffset, colorFor, closed = f
     const color = colorFor === 'road'
       ? colorForFlood(baseColor, flood.maxDepth, flood.wetFraction)
       : colorFor === 'road-casing'
-        ? new THREE.Color(0x243642)
+        ? new THREE.Color(ROAD_CASING)
         : new THREE.Color(0x48b7c9);
     const start = positions.length / 3;
 
@@ -272,7 +274,7 @@ function buildingGeometry(features, layer) {
 function roadOverviewGeometry(features, layer) {
   const positions = [];
   const colors = [];
-  const color = new THREE.Color(0x243642);
+  const color = new THREE.Color(ROAD_COLOR);
   const sampleStep = 28;
 
   for (const feature of features) {
@@ -415,12 +417,12 @@ export class ContextLayers {
     const files = { ...DEFAULT_FILES };
     for (const key of Object.keys(files)) files[key] = manifest.layers?.[key]?.file || files[key];
     const keys = Object.keys(files);
-    for (let i = 0; i < keys.length; i++) {
-      const key = keys[i];
+    let done = 0;
+    await Promise.all(keys.map(async (key) => {
       this.data[key] = await this.fetchJson('./data/layers/' + files[key], dataVersion);
       if (key === 'population') this.data[key].features = populationFeatures(this.data[key]);
-      this.onProgress((i + 1) / keys.length, key);
-    }
+      this.onProgress(++done / keys.length, 'map layers');
+    }));
     this.build();
     this.loaded = true;
     return this;
@@ -600,7 +602,7 @@ export class ContextLayers {
     this.setVerticalExaggeration(this.state.vertExag);
     if (!unchanged) {
       this.updateRecords('buildings', this.records.buildings, 0xe2a654);
-      this.updateRecords('roads', this.records.roads, 0xdde5ea);
+      this.updateRecords('roads', this.records.roads, ROAD_COLOR);
       this.floodOffset = this.state.waterOffset;
     }
     this.applyLod();
@@ -708,6 +710,14 @@ export class ContextLayers {
     this.records = {};
     this.farMode = false;
   }
+
+  /** Off the scene but ready to come back: only the GPU copies are freed (uploaded again when drawn). */
+  detach() {
+    this.group.traverse((o) => { if (o.geometry) o.geometry.dispose(); });
+    this.group.removeFromParent();
+  }
+
+  attach() { if (this.scene && this.group.parent !== this.scene) this.scene.add(this.group); }
 
   dispose() {
     this.disposeObjects();

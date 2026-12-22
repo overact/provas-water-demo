@@ -5,9 +5,10 @@
  * float arrays become single-channel float DataTextures.
  */
 import * as THREE from 'three';
+import { takeAsset } from './assets.js';
 
 /**
- * Rasters are shipped as PNG and read back through the IMAGE decoder, not `fetch()`.
+ * Fallback for files that were not downloaded ahead (core/assets.js): the IMAGE loader, not `fetch()`.
  *
  * Each 16-bit sample is split across two 8-bit channels — R = high byte, G = low byte — so
  * the round trip is bit-exact, and a spare channel carries the flag bitfield. This is the
@@ -30,19 +31,30 @@ export function loadImageEl(url) {
     const img = new Image();
     img.onload = () => resolve(img);
     img.onerror = () => reject(new Error(url + ': image failed to load or decode'));
+    img.fetchPriority = 'high';                // the map's tiles are images too: do not queue behind them
     img.src = url;
   });
 }
 
+const VERBATIM = { colorSpaceConversion: 'none', premultiplyAlpha: 'none' };
+
+/** The downloaded bytes of a URL as an ImageBitmap, or null (not held, failed, undecodable). */
+async function heldBitmap(url, options) {
+  const blob = await takeAsset(url);
+  if (!blob) return null;
+  try { return await createImageBitmap(blob, options); } catch (e) { return null; }
+}
+
 export async function loadPacked(url, w, h) {
-  const img = await loadImageEl(url);
-  if (img.naturalWidth !== w || img.naturalHeight !== h) {
-    throw new Error(`${url}: decoded ${img.naturalWidth}x${img.naturalHeight}, expected ${w}x${h}`);
+  let src = await heldBitmap(url, VERBATIM), img = null;
+  if (!src) {
+    src = img = await loadImageEl(url);
+    try {
+      src = await createImageBitmap(img, VERBATIM);
+    } catch (e) { /* older browsers: fall back to the element, values are still sRGB-verbatim */ }
   }
-  let src = img;
-  try {
-    src = await createImageBitmap(img, { colorSpaceConversion: 'none', premultiplyAlpha: 'none' });
-  } catch (e) { /* older browsers: fall back to the element, values are still sRGB-verbatim */ }
+  const sw = src.naturalWidth || src.width, sh = src.naturalHeight || src.height;
+  if (sw !== w || sh !== h) throw new Error(`${url}: decoded ${sw}x${sh}, expected ${w}x${h}`);
   const cv = document.createElement('canvas');
   cv.width = w; cv.height = h;
   const ctx = cv.getContext('2d', { willReadFrequently: true, colorSpace: 'srgb' });
@@ -86,15 +98,18 @@ export function makeDataTexture(array, w, h, filter) {
 }
 
 /** Colour image (sRGB, row 0 = north) as a texture; rejects if blocked or undecodable. */
-export function loadColorTexture(url, renderer) {
-  return new Promise((resolve, reject) => {
-    new THREE.TextureLoader().load(url, (t) => {
-      t.colorSpace = THREE.SRGBColorSpace;
-      t.flipY = false;
-      t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping;
-      t.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
-      t.needsUpdate = true;
-      resolve(t);
-    }, undefined, () => reject(new Error(url + ': blocked or undecodable')));
-  });
+export async function loadColorTexture(url, renderer) {
+  // a bitmap is decoded off the main thread; an <img> would be decoded during the texture upload
+  let image = await heldBitmap(url);
+  if (!image) {
+    try { image = await loadImageEl(url); } catch (e) { throw new Error(url + ': blocked or undecodable'); }
+    try { image = await createImageBitmap(image); } catch (e) { /* use the element */ }
+  }
+  const t = new THREE.Texture(image);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.flipY = false;
+  t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping;
+  t.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+  t.needsUpdate = true;
+  return t;
 }

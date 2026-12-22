@@ -23,7 +23,7 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const OUT = path.join(ROOT, 'data', 'layers');
 const R_EARTH = 6378137;
 
-const meta = JSON.parse(await readFile(path.join(ROOT, 'data3d', 'meta.json'), 'utf8'));
+const meta = JSON.parse(await readFile(path.join(ROOT, 'regions', 'kempsey', 'overview', 'meta.json'), 'utf8'));
 const extent = meta.extent;
 const bbox = {
   west: extent.left / R_EARTH * 180 / Math.PI,

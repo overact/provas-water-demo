@@ -1,7 +1,7 @@
 /**
  * main.js — Kempsey 3D flood viewer.
  *
- * Render architecture (see SPEC.md §3): one geometry pass into an HDR render target that
+ * Render architecture: one geometry pass into an HDR render target that
  * carries a DepthTexture, a fullscreen blit of that target to the canvas, then the water
  * pass composited manually on top. The water shader samples the target's colour and depth,
  * so it gets screen-space refraction, a correct water column thickness and shoreline foam
@@ -32,6 +32,10 @@ import { createTour } from './camera/tour.js';
 import { makeFloating } from './ui/floating-panel.js';
 import { createTimeline } from './series/timeline.js';
 import { loadColorTexture, makeDataTexture } from './core/codec.js';
+import { holdAssets, releaseAssets } from './core/assets.js';
+import { GRADE, GRADE_GLSL } from './core/grade.js';
+import { probeWaterRamp } from './legend-probe.js';
+import { createHome } from './map/home.js';
 import { AUSTRALIA_BOUNDS, WORLD_BOUNDS, mercator } from './basemap-transform.js';
 
 const WATER_LAYER = 1;
@@ -48,33 +52,20 @@ const QUALITY = {
   low:    { stride: 3, water: [448, 416], dpr: 1.0 },
 };
 
-// One grade, applied in two places: main.js's blit (terrain, sky) and water.js's fragment
-// shader (the water pass draws straight to the canvas). They must not drift apart.
-const GRADE = { saturation: 1.22, contrast: 1.10, lift: -0.012 };
-
 const TIERS = ['low', 'medium', 'high'];
 
 /**
  * Opening guess only — `autoTune()` below has the last word, from measured frames.
  *
- * The old rule was `pointer: coarse -> low`, which handed an iPad Pro and a five-year-old
- * budget phone the same 857 k triangles. Touch now starts at MEDIUM (1.85 M triangles,
- * dpr 1.5) and the tuner promotes or demotes within about two seconds of real rendering.
- * Starting in the middle is deliberate: every tier change rebuilds the terrain mesh, and
- * medium rebuilds in ~150 ms against high's ~620 ms, so guessing wrong here is cheap in
- * the direction of medium and expensive in the direction of high.
+ * Desktops start at full detail; touch devices and small machines start in the middle. The tuner then
+ * steps down only where the measured frame rate asks for it.
  */
 function pickInitialQuality() {
+  const memory = navigator.deviceMemory || 8;
+  if (memory <= 2) return 'low';
   const coarse = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
   const small = Math.min(screen.width, screen.height) <= 820;
-  // Touch never starts at the bottom any more. Gating that on hardwareConcurrency was
-  // tried and removed: iOS Safari under-reports it (this container reports 2), so the
-  // check fired on hardware that was perfectly capable and put it right back on low —
-  // reintroducing the exact problem it was meant to avoid. The frame timer knows what the
-  // core count only guesses at, so let it be the one to demote.
-  if (coarse || small) return 'medium';
-  if ((navigator.hardwareConcurrency || 4) <= 4) return 'medium';
-  return 'high';
+  return coarse || small || memory <= 4 || (navigator.hardwareConcurrency || 4) <= 4 ? 'medium' : 'high';
 }
 
 /**
@@ -98,11 +89,12 @@ function pickInitialQuality() {
  * 2x lands just inside it; 4K barely needs supersampling anyway and lands at ~1.
  */
 const DRAW_BUFFER_BUDGET = 9e6;
+let pixelScale = 1;                  // below 1 only when the lowest tier is still too slow
 
 function effectivePixelRatio(tier) {
   const want = QUALITY[tier].dpr;
   const px = Math.max(1, window.innerWidth * window.innerHeight);
-  return Math.max(1, Math.min(want, Math.sqrt(DRAW_BUFFER_BUDGET / px)));
+  return pixelScale * Math.max(1, Math.min(want, Math.sqrt(DRAW_BUFFER_BUDGET / px)));
 }
 
 /* --------------------------------------------------------------------- quality tuner */
@@ -111,7 +103,7 @@ const TUNE_WARMUP = 25;      // frames to ignore after a (re)build: shader compi
 const TUNE_WINDOW = 70;      // frames per decision when the device is keeping up
 const TUNE_MIN_SAMPLES = 12; // ...but never judge on fewer than this
 const TUNE_DEADLINE_MS = 2500;
-const TUNE_MAX_ADJUST = 2;   // then stop, so the viewer can never oscillate forever
+const TUNE_MAX_ADJUST = 3;   // then stop, so the viewer can never oscillate forever
 let tuneSamples = [];
 let tuneWarmup = 0;
 let tuneWindowStart = 0;
@@ -152,33 +144,37 @@ function autoTune(dt) {
   tuneWindowStart = performance.now();
 
   const i = TIERS.indexOf(state.quality);
-  if (med > 1 / 28 && i > 0) {
+  // full detail is given up below 24 fps; the coarse lowest tier is visibly worse, so only below 15
+  const slow = med > (state.quality === 'high' ? 1 / 24 : 1 / 15);
+  if (slow && i > 0) {
     tuneDemoted = true;
     tuneAdjustments++;
-    applyTunedQuality(TIERS[i - 1], 'Frame rate low — render quality reduced to');
+    applyTunedQuality(TIERS[i - 1]);
+  } else if (slow && pixelScale === 1) {
+    tuneAdjustments = TUNE_MAX_ADJUST;
+    applyTunedQuality(TIERS[0], 0.75);
   } else if (!tuneDemoted && i < TIERS.length - 1 && med < 1 / 58 && p90 < 1 / 45) {
     tuneAdjustments++;
-    applyTunedQuality(TIERS[i + 1], 'Rendering comfortably — quality raised to');
+    applyTunedQuality(TIERS[i + 1]);
   } else {
     tuneAdjustments = TUNE_MAX_ADJUST;      // already where it belongs
   }
 }
 
 /**
- * A quality change rebuilds the meshes, resizes the render targets and compiles shaders: a stall
- * of hundreds of ms. Never during interaction (a slider drag, a camera move, a flight): the
+ * A quality change resizes the render targets and swaps the meshes (built in the worker). Never during interaction (a slider drag, a camera move, a flight): the
  * tuner's decision waits until the user has been idle for TUNE_APPLY_IDLE_S (see animate()).
  */
 const TUNE_APPLY_IDLE_S = 2;
 let pendingTune = null;
-function applyTunedQuality(tier, label) { pendingTune = { tier, label }; }
+function applyTunedQuality(tier, scale = 1) { pendingTune = { tier, scale }; }
 
-function commitTunedQuality(tier, label) {
+function commitTunedQuality(tier, scale) {
+  pixelScale = scale;
   tuneApplying = true;
   onChange('quality', tier);
   tuneApplying = false;
   if (ui.refresh) ui.refresh();
-  ui.setStatus({ text: `${label} "${tier}"`, timeout: 4500 });
 }
 
 /**
@@ -248,6 +244,8 @@ let contextPending = false;         // context layers deferred until the scene i
 let lastFloodRecolour = 0;
 let prefetch = null;                // { id, promise, progress, label }: next region loading during the flight
 const detailMask = { tDetailMask: { value: null }, uUseDetailMask: { value: 0 } };
+let home = null, mapView = 'australia';    // the start card; which map view the buttons show as current
+let legendDirty = true;                    // the natural depth legend needs re-reading from the shader
 let registry = null, regionPicker = null, timeline = null, imageryFrame = null, imageryFloat = null;
 let pointerStart = null;
 let selectedQueryPoint = null;
@@ -317,11 +315,23 @@ async function init() {
   // load the region quietly behind it; only a direct scene link (?start=scene / ?cam=) shows the splash.
   const startAtMap = !arriving && !qs0.has('cam') && qs0.get('start') !== 'scene' && qs0.get('once') !== '1';
   const early = arriving || startAtMap;
+  if (!startAtMap) {                            // download everything at once while the scene is set up
+    holdAssets(datasetUrls(registry.manifest, renderer), (f) => {
+      if (!regionReady) setStatus('Loading ' + (registry.manifest.ui.short || registry.current.id), 0.05 + 0.75 * f);
+    });
+  }
   ui = createUI({ state, onChange, onAction, meta: null, region: registry.manifest,
                   regions: registry.regions, currentRegion: registry.current.id, splash: !early });
-  regionPicker = createRegionPicker({ parent: ui.root, regions: registry.regions, currentId: registry.current.id,
+  regionPicker = createRegionPicker({ parent: ui.root, regions: registry.regions, currentId: startAtMap ? null : registry.current.id,
                                       onPick: pickRegion });
-  setStatus('Initialising', 0.02);
+  home = createHome({ regions: registry.regions, onPick: pickRegion, onHover: (id) => regionPicker && regionPicker.highlight(id) });
+  if (startAtMap) { uiMode = 'map'; ui.setMode('map', mapView); }      // no region panels before a region is chosen
+  else {
+    setStatus('Loading ' + (registry.manifest.ui.short || registry.current.id), 0.02);
+    document.title = `${registry.manifest.ui.short} · ProVaS 3D demo`;
+  }
+  addEventListener('pointerover', onRegionIntent, { passive: true });
+  addEventListener('pointerdown', onRegionIntent, { passive: true });
 
   // ---- sky + sun ---------------------------------------------------------------
   sky = new Sky();
@@ -369,10 +379,11 @@ async function init() {
     if (state.showBasemap) ensureBasemap();
     renderer.setAnimationLoop(animate);
   }
-  await loadRegionData({ deferContext: early, coarse: early });
-  if (early) {
+  // The start page downloads no region: the visitor chooses one (pickRegion / the zoom in animate()).
+  if (!startAtMap) {
     const token = regionToken;
-    warmUpScene();                               // compile + upload now, while only the map is on screen
+    await loadRegionData({ deferContext: early, coarse: qs0.get('once') !== '1' });
+    if (early) warmUpScene();                    // compile + upload now, while only the map is on screen
     whenSettled(() => refineRegionMesh(token));
   }
 
@@ -380,7 +391,7 @@ async function init() {
   // it earlier silently left the orbit centre at the origin — which auto-rotate then spins
   // around, swinging the whole floodplain through the frame. (A map start is framed already.)
   if (!early) frameToFlood();
-  locatorCentre = floodCentre();
+  if (dataset) locatorCentre = floodCentre();
 
   renderer.domElement.addEventListener('pointerdown', (e) => {
     pointerStart = { x: e.clientX, y: e.clientY, t: performance.now(), b: e.button };
@@ -437,7 +448,7 @@ async function init() {
     meta: () => ({ ...dataset.meta, region: AGENT_REGION_ID, sourceCommit: AGENT_SOURCE_COMMIT, sourceSnapshotId: AGENT_SOURCE_SNAPSHOT_ID, dataFingerprint: AGENT_DATA_FINGERPRINT }),
     camera: () => ({ pos: camera.position.toArray(), target: controls.target.toArray() }),
   };
-  setStatus(null);
+  if (!startAtMap) setStatus(null);
   // --- dev hooks: override any state key from the query string, and place the camera ---
   {
     const qs = new URLSearchParams(location.search);
@@ -447,7 +458,7 @@ async function init() {
         state[k] = (raw === 'true') ? true : (raw === 'false') ? false : (isNaN(+raw) ? raw : +raw);
       }
     }
-    if (qs.has('quality')) { renderer.setPixelRatio(effectivePixelRatio(state.quality)); buildScene(); onResize(); }
+    if (qs.has('quality')) { tuneAdjustments = TUNE_MAX_ADJUST; renderer.setPixelRatio(effectivePixelRatio(state.quality)); buildScene(); onResize(); }
     if ([...qs.keys()].some((k) => k in state)) {
       syncUniforms(); updateSun(); updateStats(); syncContextLayers(); ui.refresh && ui.refresh();
     }
@@ -481,21 +492,21 @@ async function init() {
  * Load the current registry region into the scene: dataset, meshes, context layers, series UI.
  * Used at start-up and by switchRegion(); the world map, camera and renderer are untouched.
  */
-async function loadRegionData({ preloaded = null, deferContext = false, coarse = false } = {}) {
-  dataset = preloaded || await loadDataset(renderer, deferContext ? () => {}   // quiet behind the map
-    : (frac, label) => setStatus(`Loading ${label}`, 0.05 + frac * 0.8), registry.manifest);
+async function loadRegionData({ preloaded = null, deferContext = false, coarse = false, layers = null } = {}) {
+  dataset = preloaded || await loadDataset(renderer, () => {}, registry.manifest);   // progress: holdAssets
   statsQuery = buildStatsIndex(dataset.arrays, dataset.meta);
   ui.setMeta && ui.setMeta(dataset.meta);
   setupEdgeTaper();
   const note = deferContext ? () => {} : setStatus;   // a region switch stays quiet (no splash steps)
-  note('Building terrain mesh', 0.88);
+  note('Preparing the scene', 0.88);
   await frame();
 
   buildScene({ coarse });
   agentSceneRevisionValue = 0;
   agentSceneRevisionReady = false;
   agentRegionIndexCache.clear();
-  if (registry.manifest.context) {
+  if (layers) useContextLayers(layers);           // kept from the last visit
+  else if (registry.manifest.context) {
     // Optional overlays (roads, buildings, population: ~8 MB for Kempsey). Deferred loads start the
     // first time the scene is on screen (render()), so the Australia landing never downloads them.
     if (deferContext) contextPending = true;
@@ -510,15 +521,25 @@ async function loadRegionData({ preloaded = null, deferContext = false, coarse =
     }).then((g) => { if (token === regionToken) gaugePins = g; else g.dispose(); })
       .catch((e) => console.warn('[gauges]', e.message));
   }
-  note('Compiling shaders', 0.96);
+  note('Preparing the scene', 0.96);
   await frame();
 
   updateSun();
   updateStats();
   locatorCentre = floodCentre();
   regionReady = true;
+  legendDirty = true;
+  if (registry.manifest.kind !== 'series') warmStats();        // its slider is on screen from the start
   performance.mark('fv-region-ready');
   needStats = true;
+}
+
+function useContextLayers(layers) {
+  contextLayers = layers;
+  layers.attach();
+  ui.setPopulationMeta(layers.data.population);
+  syncContextLayers();
+  contextFloodDirty = true;
 }
 
 /** Context overlays (roads, buildings, population) for the current region; `token` drops a result that
@@ -529,14 +550,15 @@ async function loadRegionContext(token, withProgress) {
       scene, dataset, state,
       onProgress: (frac, label) => {
         if (token !== regionToken) return;
-        setStatus(withProgress ? `Loading ${label} layer` : `Loading ${label} layer`, withProgress ? 0.90 + frac * 0.05 : frac);
+        setStatus(`Loading ${label}`, withProgress ? 0.90 + frac * 0.05 : frac);
       },
     });
-    if (token !== regionToken) { layers.dispose(); return; }
-    contextLayers = layers;
-    ui.setPopulationMeta(contextLayers.data.population);
-    syncContextLayers();
-    contextFloodDirty = true;
+    if (token !== regionToken) {                  // the viewer moved on: keep them for the next visit
+      const k = [...keptRegions.values()].find((r) => r.dataset === layers.dataset && !r.layers);
+      if (k) { layers.detach(); k.layers = layers; } else layers.dispose();
+      return;
+    }
+    useContextLayers(layers);
   } catch (err) {
     // The terrain viewer remains useful if a static context snapshot is absent or blocked by a
     // partial deployment: keep the failure in the console, never make the overlays fatal.
@@ -577,7 +599,9 @@ function createControls() {
   controls.minDistance = 300;
   controls.maxDistance = 200000000;
   controls.zoomSpeed = 0.9;
+  controls.zoomToCursor = true;       // the wheel and pinch go to what is pointed at, not to the screen centre
   controls.addEventListener('start', () => {
+    if (home) home.retirePoster({ now: true });
     if (flight && flight.onCancel) flight.onCancel();
     tour = null; flight = null;
   });
@@ -597,9 +621,11 @@ function manifestExtentMeta() {
 function ensureBasemap() {
   if (basemap || basemapLoading) return basemapLoading;
   ui.setBasemapStatus('Loading global basemap…', 'loading');
-  basemapLoading = createBasemap({ meta: dataset ? dataset.meta : manifestExtentMeta(), onStatus: (t, st) => ui.setBasemapStatus(t, st) })
+  basemapLoading = createBasemap({ meta: dataset ? dataset.meta : manifestExtentMeta(), onStatus: (t, st) => ui.setBasemapStatus(t, st),
+    onFirstView: () => home && home.retirePoster() })
     .then(value => {
       basemap = value;
+      basemap.setExtent(frameExtent());   // a region chosen while the map was starting has moved the frame
       basemap.setVisible(state.showBasemap);
       if (uiMode && basemap.setOverlaysVisible) basemap.setOverlaysVisible(uiMode === 'map');
       createMapLabels({ url: new URL('../data/layers/places.json', import.meta.url), project: (lon, lat) => basemap.project(lon, lat, 0) })
@@ -609,6 +635,8 @@ function ensureBasemap() {
     })
     .catch(error => {
       ui.setBasemapStatus('Basemap unavailable · local scene remains available', 'error');
+      if (home) home.retirePoster();
+      if (!dataset && !switching && !pendingSwitch) pickRegion(registry.current.id);   // no map to choose on: open a region
       console.warn('[flood-basemap]', error.message);
     })
     .finally(() => { basemapLoading = null; });
@@ -724,14 +752,20 @@ function warmUpScene() {
   camera.updateMatrixWorld();
 }
 
-/** Swap the coarse meshes of a just-arrived region for full resolution, built off the main thread. */
-async function refineRegionMesh(token) {
-  if (!terrainMesh || !terrainMesh.userData.coarse) return;
-  const q = QUALITY[state.quality], { arrays, grid } = dataset;
-  const [ta, wa] = await Promise.all([
+/** Terrain + water meshes at the current quality, being built in the worker. */
+function fullMeshes({ arrays, grid }) {
+  const q = QUALITY[state.quality];
+  return { q, arrays: Promise.all([
     terrainArraysAsync(arrays.terrain, arrays.flags, grid, q.stride),
     waterArraysAsync(q.water[0], q.water[1], grid.EW, grid.EH),
-  ]);
+  ]) };
+}
+
+/** Swap the coarse meshes of a just-arrived region for full resolution, built off the main thread. */
+async function refineRegionMesh(token, meshes = null) {
+  if (!terrainMesh || !terrainMesh.userData.coarse) return;
+  const { q, arrays } = meshes || fullMeshes(dataset), { grid } = dataset;
+  const [ta, wa] = await arrays;
   if (token !== regionToken || !terrainMesh || !terrainMesh.userData.coarse || QUALITY[state.quality] !== q) return;
   const tOld = terrainMesh.geometry, wOld = waterMesh.geometry;
   terrainMesh.geometry = terrainGeometryFromArrays(ta).geo;
@@ -838,17 +872,14 @@ function makeTargets(w, h) {
       fragmentShader: /* glsl */`
         uniform sampler2D tDiffuse;
         uniform float uSaturation, uContrast, uLift;
+        ${GRADE_GLSL}
         varying vec2 vUv;
         void main(){
           gl_FragColor = texture2D(tDiffuse, vUv);
           #include <tonemapping_fragment>
           // Gentle grade: ACES on a hazy Preetham sky lands very desaturated, and a
           // 39 km aerial view has almost no local contrast left after tone mapping.
-          vec3 c = gl_FragColor.rgb;
-          float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
-          c = mix(vec3(l), c, uSaturation);
-          c = clamp((c - 0.5) * uContrast + 0.5 + uLift * (1.0 - l), 0.0, 1.0);
-          gl_FragColor.rgb = c;
+          gl_FragColor.rgb = displayGrade(gl_FragColor.rgb, uSaturation, uContrast, uLift);
           #include <colorspace_fragment>
         }`,
       depthTest: false,
@@ -901,9 +932,9 @@ function animate() {
   if (flight || tour || switching || (timeline && timeline.playing)) lastActivity = now;
   if (afterLanding.length && settled(now)) afterLanding.shift()();
   if (pendingTune && now - lastActivity > TUNE_APPLY_IDLE_S && settled(now)) {
-    const { tier, label } = pendingTune;
+    const { tier, scale } = pendingTune;
     pendingTune = null;
-    commitTunedQuality(tier, label);
+    commitTunedQuality(tier, scale);
   }
   if (now - lastActivity > IDLE_AFTER) {
     idleSkip = !idleSkip;
@@ -930,6 +961,7 @@ function animate() {
   if (contextLayers && controls && localSceneVisible) contextLayers.updateCamera(camera, controls.target);
   if (waterMat) waterMat.uniforms.uTime.value = t;
   if (localSceneVisible) { updateHover(dt); if (now - lastActivity <= IDLE_AFTER) autoTune(raw); }
+  if (!dataset && !flight && !switching && !pendingSwitch) openRegionUnderCamera();
   if (detailTiles) {
     detailTiles.setEnabled(localSceneVisible && settled(now));
     detailTiles.update(camera);
@@ -966,11 +998,12 @@ function render() {
     // every frame goes to the water. A camera change still renders; the map catches up on release.
     if (!(ui && ui.scrubbing) || basemap.cameraChanged) basemap.render();
   }
-  updateRegionPicker(mapVisible && camera.position.distanceTo(controls.target) > 250000);
-  const mode = mapVisible && camera.position.distanceTo(controls.target) > 250000 ? 'map' : 'scene';
+  const mode = !dataset || (mapVisible && distance > MAP_MODE_M) ? 'map' : 'scene';
+  updateRegionPicker(mode === 'map');
   if (mode !== uiMode) {
     uiMode = mode;
-    ui.setMode && ui.setMode(mode);
+    ui.setMode(mode, mapView);
+    if (home) home.setVisible(mode === 'map');
     if (basemap && basemap.setOverlaysVisible) basemap.setOverlaysVisible(mode === 'map');
     if (mapLabels) mapLabels.setVisible(mode === 'map');
   }
@@ -997,6 +1030,7 @@ function render() {
     return;
   }
   localCanvasCleared = false;
+  if (legendDirty && waterMat) updateLegend();     // draws in a corner of the canvas; this frame covers it
   localRenderFrames++;
   sky.visible = !mapVisible;
   renderer.setClearColor(0x000000, mapVisible ? 0 : 1);
@@ -1037,6 +1071,8 @@ function render() {
   }
   camera.layers.enableAll();
 }
+
+const MAP_MODE_M = 250000;             // farther than this from the ground: the map, not a scene
 
 function isLocalSceneVisible() {
   const { grid, meta } = dataset;
@@ -1192,13 +1228,15 @@ function onChange(key, value) {
       else if (value) ensureBasemap();
       ui.refresh();
       break;
-    case 'sunAzimuth': case 'sunElevation': updateSun(); break;
+    case 'sunAzimuth': case 'sunElevation': updateSun(); legendDirty = true; break;
+    case 'turbidity': case 'drapeOpacity': case 'drapeSaturation': syncUniforms(); legendDirty = true; break;
     case 'quality':
       // A hand-picked tier is final: if the user opened the panel and chose one, the tuner
       // must not quietly move it back. Only our own calls leave tuneApplying set.
       if (!tuneApplying) tuneAdjustments = TUNE_MAX_ADJUST;
-      renderer.setPixelRatio(effectivePixelRatio(value));
-      buildScene(); onResize();
+      if (!tuneApplying) pixelScale = 1;
+      onResize();                                     // the new pixel ratio and render targets
+      if (terrainMesh) { terrainMesh.userData.coarse = true; refineRegionMesh(regionToken); }
       tuneWarmup = 0; tuneSamples = []; tuneWindowStart = performance.now();
       break;
     case 'waterOffset':
@@ -1217,11 +1255,12 @@ function onChange(key, value) {
 }
 
 function onAction(name, arg) {
+  if (!regionReady && /^(resetView|topView|flyTour|screenshot)$/.test(name)) return;    // nothing open yet
   switch (name) {
     case 'region': pickRegion(arg); break;
     case 'clearQuery': selectedQueryPoint = null; break;
-    case 'australiaView': frameMapBounds(AUSTRALIA_BOUNDS); break;
-    case 'worldView': frameMapBounds(WORLD_BOUNDS); break;
+    case 'australiaView': mapView = 'australia'; ui.setMode(uiMode, mapView); frameMapBounds(AUSTRALIA_BOUNDS); break;
+    case 'worldView': mapView = 'world'; ui.setMode(uiMode, mapView); frameMapBounds(WORLD_BOUNDS); break;
     case 'screenshot': saveScreenshot(); break;
     case 'resetView': frameToFlood(true); break;
     case 'topView': topView(); break;
@@ -1231,6 +1270,46 @@ function onAction(name, arg) {
 
 function updateStats() {
   ui.setStats(statsQuery(state.waterOffset));
+}
+
+/** Build the water-level index while nothing moves, so the first drag of the slider is smooth. */
+function warmStats() {
+  whenSettled(() => { if (statsQuery) statsQuery.warm(); });
+}
+
+/** Linear radiance of the flooded ground (imagery drape) under the current light, for the legend. */
+function litGround() {
+  const base = drapeUniforms.uDrapeBase.value.toArray(), img = dataset.textures.tBasemap && dataset.textures.tBasemap.image;
+  let rgb = base;
+  if (img) {
+    const N = 96, cv = document.createElement('canvas');
+    cv.width = cv.height = N;
+    const c = cv.getContext('2d', { willReadFrequently: true });
+    c.drawImage(img, 0, 0, N, N);
+    const d = c.getImageData(0, 0, N, N).data, sum = [0, 0, 0], { nx, ny } = dataset.grid;
+    let n = 0;
+    for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {          // the ground under the water only
+      const f = dataset.arrays.flags[Math.floor((j + 0.5) / N * ny) * nx + Math.floor((i + 0.5) / N * nx)];
+      if (!(f & 1) || (f & 6)) continue;
+      n++;
+      for (let k = 0; k < 3; k++) sum[k] += (d[(j * N + i) * 4 + k] / 255) ** 2.2;
+    }
+    for (let k = 0; k < 3; k++) sum[k] = n ? sum[k] / n : base[k];
+    const lum = 0.2126 * sum[0] + 0.7152 * sum[1] + 0.0722 * sum[2];
+    rgb = sum.map((v, k) => {
+      const drape = lum + (v - lum) * state.drapeSaturation;
+      return base[k] + (drape - base[k]) * state.drapeOpacity;
+    });
+  }
+  const s = sunLight.color.toArray(), h = hemiLight.color.toArray(), n = Math.max(0, sun.y);
+  return rgb.map((v, k) => v / Math.PI * (s[k] * sunLight.intensity * n + h[k] * hemiLight.intensity));
+}
+
+function updateLegend() {
+  legendDirty = false;
+  try {
+    ui.setNaturalRamp(probeWaterRamp({ renderer, waterMaterial: waterMat, rampMax: dataset.meta.rampMax, ground: litGround() }));
+  } catch (e) { console.warn('[legend]', e.message); }
 }
 
 /* ------------------------------------------------------------------ regions */
@@ -1257,46 +1336,111 @@ function updateRegionPicker(show) {
   regionPicker.update(pts);
 }
 
+/** Clicked before the live map is drawn: zoom the still picture towards the region meanwhile. */
+function approachOnPoster(id) {
+  const r = registry.regions.find((x) => x.id === id);
+  const [w, s, e, n] = AUSTRALIA_BOUNDS, [x0, y0] = mercator(w, s), [x1, y1] = mercator(e, n);
+  const [mx, my] = mercator(r.centre[0], r.centre[1]);
+  home.approach(mx - (x0 + x1) / 2, (y0 + y1) / 2 - my);
+}
+
 /** Current region: fly into it. Another region: fly over it on the map, then open it there. */
 function pickRegion(id) {
-  if (id === registry.current.id) { frameToFlood(true); return; }
-  if (switching) return;
+  if (switching || pendingSwitch) return;
+  if (home && home.posterLive) approachOnPoster(id);    // the live map is not drawn yet: move in on its picture
+  if (dataset && id === registry.current.id) { frameToFlood(true); return; }
   performance.mark('fv-pick');
   const pre = prefetchRegion(id);                       // download (not decode) during the flight
+  if (pre.kept) pre.meshes = fullMeshes(pre.kept.dataset);   // already decoded: arrive in full detail
   hideUi('switch', true);                               // the old region's panels stay hidden from here
   pendingSwitch = id;
   const r = registry.regions.find((x) => x.id === id);
   // one continuous flight to the new region's own opening view (computed in the current frame)
-  pre.registry.then((reg) => regionCameraPose(reg.manifest, dataset.meta.extent)).catch(() => null).then((pose) => {
+  pre.registry.then((reg) => regionCameraPose(reg.manifest, frameExtent())).catch(() => null).then((pose) => {
     if (!pose) {
       const w = lonLatToWorld(r.centre[0], r.centre[1]);
       pose = { x: w.x, z: w.z + 30000, dist: 60000, polar: 0.8, az: 0 };
     }
     flyTo(pose, () => { switchRegion(id, pre); });
-    flight && (flight.onCancel = () => { pendingSwitch = null; });   // the user stopped the flight
+    flight && (flight.onCancel = () => { pendingSwitch = null; hideUi('switch', false); });   // the user stopped the flight
   });
 }
 
 /**
  * Start DOWNLOADING a region now: its manifest, then every file loadDataset() will read. Nothing is
- * decoded here (that is the main-thread cost), so the flight stays smooth; on arrival the files
- * come from the browser cache.
+ * decoded here (that is the main-thread cost), so the flight stays smooth; on arrival the decoders
+ * take the downloaded bytes (core/assets.js). `p.progress` runs 0..1.
  */
 function prefetchRegion(id) {
   if (prefetch && prefetch.id === id) return prefetch;
-  const p = { id };
+  const p = { id, progress: 0, onProgress: null, kept: keptRegions.get(id) || null, meshes: null };
+  if (p.kept) {                                // visited before: everything is in memory
+    p.registry = Promise.resolve(p.kept.registry);
+    p.files = Promise.resolve();
+    return (prefetch = p);
+  }
   p.registry = loadRegistry('?region=' + encodeURIComponent(id));
-  p.files = p.registry.then((reg) => Promise.all(datasetUrls(reg.manifest, renderer).map((u) =>
-    fetch(u).then((res) => res.blob()).catch(() => null))));
-  p.registry.catch(() => { if (prefetch === p) prefetch = null; });
   prefetch = p;
+  p.files = p.registry.then((reg) => prefetch === p && holdAssets(datasetUrls(reg.manifest, renderer), (f) => {
+    p.progress = f;
+    if (p.onProgress) p.onProgress(f);
+  }));
+  p.files.catch(() => { if (prefetch === p) prefetch = null; });
   return p;
+}
+
+/** Pointing at a region's button for a moment starts its download, so most of it is here at the click. */
+let intentTimer = 0;
+function onRegionIntent(ev) {
+  const b = ev.target.closest && ev.target.closest('button[data-region]');
+  clearTimeout(intentTimer);
+  if (!b || switching || pendingSwitch || (dataset && b.dataset.region === registry.current.id)) return;
+  const saver = navigator.connection && navigator.connection.saveData;
+  if (ev.type === 'pointerdown') prefetchRegion(b.dataset.region);
+  else if (ev.pointerType === 'mouse' && !saver) intentTimer = setTimeout(() => prefetchRegion(b.dataset.region), 180);
+}
+
+/** The visitor zoomed in on the start map by hand: open the region they are looking at. */
+const OPEN_WITHIN_M = 150000;
+function openRegionUnderCamera() {
+  if (!basemap || camera.position.distanceTo(controls.target) > MAP_MODE_M) return;
+  let best = null, bd = OPEN_WITHIN_M;
+  for (const r of registry.regions) {
+    const d = lonLatToWorld(r.centre[0], r.centre[1]).distanceTo(controls.target);
+    if (d < bd) { bd = d; best = r; }
+  }
+  if (!best) return;
+  controls.enabled = false;             // the wheel is still turning: it must not stop this flight
+  pickRegion(best.id);
 }
 
 let switching = false;
 
-/** Drop everything that belongs to the current region (GPU resources, layers, region UI parts). */
+/**
+ * Regions already visited stay decoded in memory, so going back needs no download, no decoding and no
+ * loading message. Only their GPU copies are freed (three.js uploads them again on first use).
+ * id -> { registry, dataset, layers }, least recently left first.
+ */
+const keptRegions = new Map();
+const KEEP_REGIONS = COARSE_POINTER || (navigator.deviceMemory || 8) < 8 ? 1 : 3;
+
+function keepRegion() {
+  if (!dataset || !regionReady) return;
+  const id = registry.current.id;
+  if (contextLayers) contextLayers.detach();
+  keptRegions.delete(id);
+  keptRegions.set(id, { registry, dataset, layers: contextLayers });
+  contextLayers = null;                 // kept, so teardownRegion() must not dispose it
+  while (keptRegions.size > KEEP_REGIONS) {
+    const [old, k] = keptRegions.entries().next().value;
+    if (k.layers) k.layers.dispose();
+    keptRegions.delete(old);
+  }
+}
+
+/** Take the current region off the screen: GPU resources, layers, region UI parts. */
 function teardownRegion() {
+  keepRegion();
   regionReady = false;
   regionToken++;
   edgeUniforms.uEdgeOn.value = 0;
@@ -1336,18 +1480,18 @@ function teardownRegion() {
  * then the camera flies down into the new region.
  */
 async function switchRegion(id, pre = prefetchRegion(id)) {
-  if (switching || id === registry.current.id) { pendingSwitch = null; return; }
+  if (switching || (dataset && id === registry.current.id)) { pendingSwitch = null; return; }
   switching = true;
   const canvas = renderer.domElement;
   let slow = 0;
   try {
     performance.mark('fv-swap');
     const reg = await pre.registry;
-    const old = dataset.meta.extent;
+    const old = frameExtent();
+    keptRegions.delete(id);                      // about to be the open region: never evicted while leaving the old one
     teardownRegion();
     canvas.style.opacity = '0';                  // the new scene fades in over the map once built
     registry = reg;
-    prefetch = null;
     AGENT_REGION_ID = registry.current.id;
     AGENT_DATA_FINGERPRINT = AGENT_REGION_ID + '-overview-v1';
     AGENT_SOURCE_SNAPSHOT_ID = registry.manifest.build || null;
@@ -1375,16 +1519,22 @@ async function switchRegion(id, pre = prefetchRegion(id)) {
     uiMode = null;
     ui.root.classList.toggle('fv-ui--cinema', uiHidden.size > 0);   // the new UI starts hidden too
     // decode now that the camera has stopped; a slim bar only if this takes noticeably long
-    slow = setTimeout(() => setStatus('Loading ' + (m.ui.short || id), 0.5), 700);
+    const progress = () => setStatus('Loading ' + (m.ui.short || id), pre.progress);
+    if (!pre.kept) slow = setTimeout(() => { progress(); pre.onProgress = progress; }, 400);
     await pre.files;
-    const ds = await loadDataset(renderer, () => {}, m);
-    await loadRegionData({ preloaded: ds, deferContext: true, coarse: true });
+    prefetch = null;
+    const kept = pre.kept;
+    const ds = kept ? kept.dataset : await loadDataset(renderer, () => {}, m);
+    await loadRegionData({ preloaded: ds, deferContext: true, coarse: true, layers: kept && kept.layers });
+    if (pre.meshes) await refineRegionMesh(regionToken, pre.meshes);
     clearTimeout(slow);
+    pre.onProgress = null;
     syncUniforms(); syncContextLayers();
-    if (!m.context) setStatus(null);
+    setStatus(null);
     onResize();
     await frame(); await frame();                // first frames render (and compile) while hidden
     canvas.style.opacity = '1';
+    if (home) home.retirePoster();
     pendingSwitch = null;
     hideUi('switch', false);                     // the new interface fades in with the scene
     performance.mark('fv-swapped');
@@ -1397,46 +1547,73 @@ async function switchRegion(id, pre = prefetchRegion(id)) {
     location.href = regionUrl(id);              // fall back to a page load
   } finally {
     clearTimeout(slow);
+    pre.onProgress = null;
+    releaseAssets();
     switching = false;
+    controls.enabled = true;
   }
 }
 
 /* ------------------------------------------------------------------ series regions */
 
-const dateCache = new Map();          // date -> Promise<{ layer, imagery }>, small LRU
+const dateCache = new Map();          // date -> Promise<{ layer, imagery }>, least recently used first
+let dateRequest = 0;                  // newest showDate(); older ones never reach the scene
 function loadDate(date) {
-  if (!dateCache.has(date)) {
+  const hit = dateCache.get(date);
+  if (hit) { dateCache.delete(date); dateCache.set(date, hit); }
+  else {
     const m = registry.manifest;
     dateCache.set(date, Promise.all([
       decodeSeriesDateAsync(m, dataset.meta, dataset.arrays.terrain, date),
       loadColorTexture(dateImageryUrl(m, date), renderer).catch(() => null),
     ]).then(([layer, imagery]) => ({ layer, imagery })));
+    dateCache.get(date).catch(() => dateCache.delete(date));       // a failed date can be tried again
     while (dateCache.size > 3) {                 // the shown date + its two prefetched neighbours
       const [old, pr] = dateCache.entries().next().value;
       if (old === dataset.date) { dateCache.delete(old); dateCache.set(old, pr); continue; }
       dateCache.delete(old);
-      pr.then((v) => v.imagery && v.imagery !== dataset.textures.tBasemap && v.imagery.dispose());
+      pr.then((v) => v.imagery && v.imagery !== dataset.textures.tBasemap && v.imagery.dispose()).catch(() => {});
     }
   }
   return dateCache.get(date);
 }
 
-async function showDate(date) {
+/** The small framed image follows the slider at once (25 KB each); the scene waits for it to stop. */
+function previewDate(date) {
   if (imageryFrame) imageryFrame.show(date, framedImageUrl(date), { full: dateImageryUrl(registry.manifest, date) });
+}
+
+/** Show a date in the scene. Resolves to false if a newer date or another region replaced it. */
+async function showDate(date) {
+  const mine = ++dateRequest, token = regionToken;
+  const stale = () => mine !== dateRequest || token !== regionToken;
+  previewDate(date);
   const { layer, imagery } = await loadDate(date);
+  if (stale()) return false;
   applySeriesDate(dataset, layer);
   if (imagery && terrainMesh) {
+    const old = dataset.textures.tBasemap, recompile = !old;
     dataset.textures.tBasemap = imagery;
     terrainMesh.material.map = imagery;
-    terrainMesh.material.needsUpdate = true;
+    if (recompile) terrainMesh.material.needsUpdate = true;
+    if (old && old !== imagery) disposeUnlessCached(old);
   }
   statsQuery = buildStatsIndex(dataset.arrays, dataset.meta);
+  if (ui.scrubVisible) warmStats();
+  legendDirty = true;
   updateStats();
   contextFloodDirty = true;
   updateSelectedQuery(false);
   // warm the neighbours so stepping through the timeline does not wait on the network
   const ds = dataset.meta.dates.map((d) => d.date), i = ds.indexOf(date);
-  for (const k of [i + 1, i - 1]) if (ds[k]) loadDate(ds[k]);
+  setTimeout(() => { if (!stale()) for (const k of [i - 1, i + 1]) if (ds[k]) loadDate(ds[k]); }, 300);
+  return true;
+}
+
+/** Free a replaced drape texture that no cached date holds (the region's first one is not cached). */
+async function disposeUnlessCached(texture) {
+  const kept = await Promise.all([...dateCache.values()].map((p) => p.then((v) => v.imagery).catch(() => null)));
+  if (!kept.includes(texture) && dataset.textures.tBasemap !== texture) texture.dispose();
 }
 
 /** The image frame shows the small timeline copy, upscaled (the user: it need not be sharp). */
@@ -1447,17 +1624,20 @@ function framedImageUrl(date) {
 
 async function initSeries() {
   const m = registry.manifest;
-  const res = await fetch(new URL(m.series.truth, m.baseUrl), { cache: 'no-cache' });
-  const truth = res.ok ? await res.json() : { lakes: m.series.lakes, start: m.series.default };
+  if (!dataset.truth) {
+    const res = await fetch(new URL(m.series.truth, m.baseUrl), { cache: 'no-cache' });
+    dataset.truth = res.ok ? await res.json() : { lakes: m.series.lakes, start: m.series.default };
+  }
+  const truth = dataset.truth;
   // satellite images are north-up; turn them (in quarter turns) the way the opening 3D view faces
   const heading = (m.view && m.view.camera && m.view.camera.heading_deg) || 0;
   const turn = (Math.round(((360 - heading) % 360) / 90) % 4) * 90;
   if (m.series.files.imagery) {
-    imageryFrame = createImageryFrame({ mount: ui.zones.br, rotate: turn });
+    imageryFrame = createImageryFrame({ mount: ui.zones.br, rotate: turn, onSize: () => imageryFloat && imageryFloat.fit() });
     // a floating window (drag by its title, resize from the corner; remembered across visits)
     imageryFloat = makeFloating(imageryFrame.el, {
       parent: ui.root, handle: imageryFrame.el.querySelector('.fv-imgframe-head'), key: 'imagery-frame',
-      anchor: { right: 14, top: 88 }, width: 380, minWidth: 240, maxWidth: 900,
+      anchor: { right: 14, top: innerWidth > 860 ? 88 : 104 }, width: Math.min(380, Math.max(240, Math.round(innerWidth * 0.34))), minWidth: 200, maxWidth: 900, maxBottom: () => cardsBelow(imageryFrame.el),
     });
     const d0 = dataset.date || m.series.default;
     imageryFrame.show(d0, framedImageUrl(d0), { full: dateImageryUrl(m, d0) });
@@ -1465,9 +1645,23 @@ async function initSeries() {
   ui.setScrubVisible(false);       // storage series: the date is the control; the water-level scenario is opt-in
   const thumbUrl = m.series.files.thumb ? (d) => dateBaseUrl(m, d) + m.series.files.thumb + (m.assetQuery || '') : null;
   timeline = createTimeline({ mount: ui.zones.bc, manifest: m, meta: dataset.meta, truth,
-                              initialDate: m.series.default, onDate: showDate,
+                              initialDate: dataset.date || m.series.default, onDate: showDate, onPreview: previewDate,
                               thumbUrl, thumbRotate: turn,
-                              levelToggle: { get: () => ui.scrubVisible, set: (on) => ui.setScrubVisible(on) } });
+                              levelToggle: { get: () => ui.scrubVisible, set: (on) => { ui.setScrubVisible(on); if (on) warmStats(); fitImagery(); } } });
+  fitImagery();
+}
+
+function fitImagery() { requestAnimationFrame(() => { if (imageryFloat) imageryFloat.fit(); }); }
+
+/** Top edge (px) of the bottom cards a floating window at the right side must stay above. */
+function cardsBelow(panel) {
+  const p = panel.getBoundingClientRect();
+  let top = innerHeight - 40;
+  for (const el of ui.root.querySelectorAll('.fv-legend, .fv-zone--bc > *')) {
+    const r = el.getBoundingClientRect();
+    if (r.height && r.left < p.right && r.right > p.left - 8) top = Math.min(top, r.top);
+  }
+  return top - 10;
 }
 
 /**
@@ -1975,7 +2169,7 @@ function onPointerUp(ev) {
   pointerStart = null;
   if (ev.button !== 0 || !s0 || s0.b !== 0) return;
   if (Math.hypot(ev.clientX - s0.x, ev.clientY - s0.y) > 5) return;
-  if (performance.now() - s0.t > 700) return;
+  if (performance.now() - s0.t > 700 || !regionReady || uiMode !== 'scene') return;
   const rect = renderer.domElement.getBoundingClientRect();
   const ndc = new THREE.Vector2(
     ((ev.clientX - rect.left) / rect.width) * 2 - 1,

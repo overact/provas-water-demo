@@ -19,7 +19,7 @@ const fmtDate = (d) => new Date(Date.parse(d + 'T00:00:00Z'))
  *                                the 3D view (e.g. a view looking west shows west at the top)
  * @returns {{ el: HTMLElement, show(date: string, url: string): void, dispose(): void }}
  */
-export function createImageryFrame({ mount, source = 'Sentinel-2 · true colour', rotate = 0 }) {
+export function createImageryFrame({ mount, source = 'Sentinel-2 · true colour', rotate = 0, onSize = () => {} }) {
   const root = document.createElement('details');
   root.className = 'fv-panel fv-imgframe';
   root.open = true;
@@ -47,7 +47,9 @@ export function createImageryFrame({ mount, source = 'Sentinel-2 · true colour'
   const rot = ((Math.round(rotate / 90) % 4) + 4) % 4;
   function draw(im) {
     const w = im.naturalWidth, h = im.naturalHeight, swap = rot % 2 === 1;
+    const aspect = img.height && img.width / img.height;
     img.width = swap ? h : w; img.height = swap ? w : h;
+    if (Math.abs(aspect - img.width / img.height) > 0.01) requestAnimationFrame(onSize);
     const c = img.getContext('2d');
     c.save();
     c.translate(img.width / 2, img.height / 2);

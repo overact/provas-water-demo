@@ -7,7 +7,9 @@
  * Each region is a small icon (a drop for a flood event, waves for a storage time series); its name
  * shows only on hover / keyboard focus, so the map stays uncluttered.
  */
-const ICONS = {
+import { passWheel } from '../ui/pass-wheel.js';
+
+export const REGION_ICONS = {
   event: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.5C8 1.5 3 7.2 3 10.2a5 5 0 0 0 10 0C13 7.2 8 1.5 8 1.5z"/></svg>',
   series: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M1.5 6.5c1.6-1.4 3.2-1.4 4.8 0s3.2 1.4 4.8 0 3.2-1.4 3.4-1.2M1.5 10.5c1.6-1.4 3.2-1.4 4.8 0s3.2 1.4 4.8 0 3.2-1.4 3.4-1.2" fill="none" stroke-width="1.8" stroke-linecap="round"/></svg>',
 };
@@ -20,13 +22,14 @@ export function createRegionPicker({ parent, regions, currentId, onPick }) {
     b.dataset.region = r.id;
     b.dataset.kind = r.kind;
     b.setAttribute('aria-label', r.label);
-    b.innerHTML = `<span class="fv-loc-icon">${ICONS[r.kind] || ICONS.event}</span>`;
+    b.innerHTML = `<span class="fv-loc-icon">${REGION_ICONS[r.kind] || REGION_ICONS.event}</span>`;
     const tip = document.createElement('span');
     tip.className = 'fv-loc-tip';
     tip.textContent = r.label;
     b.appendChild(tip);
     b.hidden = true;
     b.addEventListener('click', () => onPick(r.id));
+    passWheel(b);
     parent.appendChild(b);
     buttons.set(r.id, b);
   }
@@ -40,6 +43,8 @@ export function createRegionPicker({ parent, regions, currentId, onPick }) {
         if (p) { b.style.left = p[0] + 'px'; b.style.top = p[1] + 'px'; }
       }
     },
+    /** Show one region's name (the start card's list is hovered), or none. */
+    highlight(id) { for (const [k, b] of buttons) b.classList.toggle('fv-scene-locator--named', k === id); },
     dispose() { for (const b of buttons.values()) b.remove(); buttons.clear(); },
   };
 }

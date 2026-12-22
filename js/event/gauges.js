@@ -8,6 +8,7 @@
  */
 
 import * as THREE from 'three';
+import { passWheel } from '../ui/pass-wheel.js';
 
 const SVGNS = 'http://www.w3.org/2000/svg';
 const T = (s) => Date.parse(s.replace('Z', ':00Z'));
@@ -53,6 +54,7 @@ export async function createGaugePins(o) {
     b.title = g.name;
     b.append(el('span', 'fv-gauge-dot'), el('span', 'fv-gauge-label', g.short));
     b.addEventListener('click', (ev) => { ev.stopPropagation(); show(open === g ? null : g); });
+    passWheel(b);
     layer.appendChild(b);
     const w = o.toWorld(g.lon, g.lat);
     return { g, b, x: w.x, z: w.z };

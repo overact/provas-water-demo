@@ -2,7 +2,7 @@
  * Build the local building snapshot from the official GlobalBuildingAtlas
  * release.  The browser never downloads the 5° source tiles; this tool joins
  * the released height attributes to the released building polygons, clips the
- * result to data3d/meta.json, and writes only the small local snapshot.
+ * result to regions/kempsey/overview/meta.json, and writes only the small local snapshot.
  *
  * The release is split into two polygon sources plus one attribute file.  The
  * official produce_lod1.py script joins the same three inputs:
@@ -33,7 +33,7 @@ import { fileURLToPath } from 'node:url';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const OUT = path.join(ROOT, 'data', 'layers', 'buildings.json');
 const MANIFEST = path.join(ROOT, 'data', 'layers', 'manifest.json');
-const META = path.join(ROOT, 'data3d', 'meta.json');
+const META = path.join(ROOT, 'regions', 'kempsey', 'overview', 'meta.json');
 
 function parseArgs(argv) {
   const out = {};

@@ -8,9 +8,9 @@ import { spawnSync } from 'node:child_process';
 async function fixture(t, { missingPopulation = false } = {}) {
   const root = await mkdtemp(join(tmpdir(), 'flood-context-refresh-'));
   t.after(() => rm(root, { recursive: true, force: true }));
-  for (const dir of ['tools', 'data3d', 'data/layers']) await mkdir(join(root, dir), { recursive: true });
+  for (const dir of ['tools', 'regions/kempsey/overview', 'data/layers']) await mkdir(join(root, dir), { recursive: true });
   const source = new URL('../', import.meta.url);
-  for (const file of ['tools/fetch_context_layers.mjs', 'data3d/meta.json', 'data/layers/manifest.json']) {
+  for (const file of ['tools/fetch_context_layers.mjs', 'regions/kempsey/overview/meta.json', 'data/layers/manifest.json']) {
     await copyFile(new URL(file, source), join(root, file));
   }
   const population = '{"source":"WorldPop Global2 R2025A v1","cells":[[1,2,3]],"attribution":"WorldPop / CC BY 4.0"}';

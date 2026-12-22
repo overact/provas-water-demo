@@ -5,12 +5,14 @@
  * content fits inside (.fv-floating--sized in style.css). The panel is always kept inside the viewport. A header click that did not move still does what it did before
  * (e.g. a <summary> still collapses its <details>).
  *
+ * Where the user has not placed it, fit() narrows it until it ends above maxBottom() (the cards below).
+ *
  *   makeFloating(panel, { parent, handle, key, anchor: { right, top }, width, minWidth, maxWidth, minHeight })
  */
 
 const MOVE_PX = 4;            // pointer travel before a press on the header counts as a drag
 
-export function makeFloating(panel, { parent, handle, key, anchor = { right: 14, top: 88 }, width = 360,
+export function makeFloating(panel, { parent, handle, key, anchor = { right: 14, top: 88 }, width = 360, maxBottom = null,
                                       minWidth = 240, maxWidth = 820, minHeight = 160 } = {}) {
   panel.classList.add('fv-floating');
   parent.appendChild(panel);
@@ -39,7 +41,22 @@ export function makeFloating(panel, { parent, handle, key, anchor = { right: 14,
     if (h == null) panel.style.removeProperty('--fv-float-h'); else panel.style.setProperty('--fv-float-h', Math.round(h) + 'px');
     panel.classList.toggle('fv-floating--sized', h != null);
   }
-  function save() { try { localStorage.setItem('fv-float:' + key, JSON.stringify({ x, y, w, h })); } catch { /* private mode */ } }
+  let custom = !!saved;
+  /** Default placement: as wide as `width`, but never over the cards below it. */
+  function fit() {
+    if (custom || !maxBottom) return;
+    w = width; h = null; x = innerWidth - anchor.right - w; y = anchor.top; place();
+    const limit = maxBottom(), box = panel.getBoundingClientRect(), body = panel.querySelector('canvas, img');
+    if (!box.height || box.bottom <= limit || !body) return;
+    const img = body.getBoundingClientRect(), room = limit - box.top - (box.height - img.height);
+    if (!img.height) return;
+    w = Math.max(minWidth, Math.floor(img.width * room / img.height + box.width - img.width));
+    x = innerWidth - anchor.right - w;
+    place();
+    const over = panel.getBoundingClientRect().bottom - limit;
+    if (over > 0) { h = Math.max(minHeight, panel.getBoundingClientRect().height - over); place(); }
+  }
+  function save() { custom = true; try { localStorage.setItem('fv-float:' + key, JSON.stringify({ x, y, w, h })); } catch { /* private mode */ } }
   place();
 
   // drag by the header
@@ -82,10 +99,11 @@ export function makeFloating(panel, { parent, handle, key, anchor = { right: 14,
   grip.addEventListener('pointerup', endResize);
   grip.addEventListener('pointercancel', endResize);
 
-  const onWin = () => place();
+  const onWin = () => { if (custom) place(); else { fit(); place(); } };
   addEventListener('resize', onWin);
   return {
-    reset() { try { localStorage.removeItem('fv-float:' + key); } catch { /* */ } w = width; h = null; x = innerWidth - anchor.right - w; y = anchor.top; place(); },
+    fit,
+    reset() { custom = false; try { localStorage.removeItem('fv-float:' + key); } catch { /* */ } w = width; h = null; x = innerWidth - anchor.right - w; y = anchor.top; place(); },
     dispose() { removeEventListener('resize', onWin); },
   };
 }

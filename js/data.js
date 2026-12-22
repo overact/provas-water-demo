@@ -6,7 +6,7 @@
  * 39 MB scene.js the original Qgis2threejs export used. See loadPacked() for why this goes
  * through <img> rather than fetch().
  *
- * Everything here follows the UV convention in SPEC.md §1:
+ * Everything here follows the UV convention:
  *     u = (x + EW/2) / EW     v = (z + EH/2) / EH      →  v = 0 is NORTH (row 0)
  * DataTexture uploads row 0 first, and GL treats row 0 as v = 0, so the arrays need no
  * flipping. The basemap image is created with flipY = false so it obeys the same rule.
@@ -107,16 +107,15 @@ const ASSET_VERSION = '5';
  *   series  overview/ holds terrain only; need / wsurf / imagery come from the default date
  *           (js/series/date-layer.js), and later dates are swapped in place
  */
-/**
- * The files loadDataset() will fetch for a region (same URLs, so the browser cache serves them),
- * for downloading ahead of time WITHOUT decoding: decoding is the main-thread cost, and is left
- * until the camera has arrived (see main.js prefetchRegion).
- */
 /** Overview file names from the manifest (lossless WebP), PNG for manifests that predate them. */
 function overviewFiles(region) {
   return { terrain: 'terrain.png', need: 'need.png', wsurf: 'wsurf.png', ...(region.overview.files || {}) };
 }
 
+/**
+ * The files loadDataset() reads for a region, for downloading ahead of time (core/assets.js) WITHOUT
+ * decoding: decoding is the main-thread cost and is left until the camera has arrived.
+ */
 export function datasetUrls(region, renderer) {
   const base = new URL(region.overview.base, region.baseUrl).href;
   const v = region.assetQuery || '?v=' + ASSET_VERSION;
@@ -267,6 +266,19 @@ export function worldToLonLat(meta, x, z) {
  * metre is only cos²φ real square metres (φ ≈ −31.08° here → factor 0.7335).
  */
 export function buildStatsIndex(arrays, meta) {
+  // At the estimate itself (offset 0) the published numbers are the answer; the index over all
+  // cells (~100 ms) is built only when the water level is moved, or ahead of time with warm().
+  let index = null;
+  const query = (offset) => {
+    if (Math.abs(offset) >= 0.0005) return (index = index || buildLevelIndex(arrays, meta))(offset);
+    const areaKm2 = meta.stats.observedAreaKm2, volumeMm3 = meta.stats.observedVolumeMm3;
+    return { areaKm2, volumeMm3, maxDepth: meta.depthMaxObserved, meanDepth: areaKm2 > 0 ? volumeMm3 / areaKm2 : 0, offset: 0 };
+  };
+  query.warm = () => { index = index || buildLevelIndex(arrays, meta); };
+  return query;
+}
+
+function buildLevelIndex(arrays, meta) {
   const { need, terrain, wsurf, flags } = arrays;
   const { nx, ny } = meta.grid;
   const ws = meta.wsurfGrid;
@@ -313,20 +325,6 @@ export function buildStatsIndex(arrays, meta) {
    * Both are prefix sums over `need`, so the whole 2.2 M-cell sweep collapses to a lookup.
    */
   return function query(offset) {
-    // The published baseline is authoritative. The connectivity threshold is reconstructed
-    // for scenario offsets and can include a handful of numerically marginal dry cells at
-    // zero, so use the source result verbatim at the neutral position.
-    if (Math.abs(offset) < 0.0005) {
-      const areaKm2 = meta.stats.observedAreaKm2;
-      const volumeMm3 = meta.stats.observedVolumeMm3;
-      return {
-        areaKm2,
-        volumeMm3,
-        maxDepth: meta.depthMaxObserved,
-        meanDepth: areaKm2 > 0 ? volumeMm3 / areaKm2 : 0,
-        offset: 0,
-      };
-    }
     let b = Math.floor((offset - LO) / BIN);
     if (b < 0) return { areaKm2: 0, volumeMm3: 0, maxDepth: 0, meanDepth: 0, offset };
     if (b >= N) b = N - 1;

@@ -30,7 +30,9 @@ def check_credits(page):
     credits = page.locator('.fv-basemap-credits')
     rect = credits.bounding_box()
     viewport = page.viewport_size
-    assert rect and rect['height'] <= 22, rect
+    # one line on a desktop; phones wrap to two lines so that the attribution is never cut off
+    assert rect and rect['height'] <= (22 if viewport['width'] > 860 else 34), rect
+    assert credits.evaluate('e => e.scrollWidth <= e.clientWidth + 1'), 'Attribution is cut off'
     assert 0 <= viewport['width'] - rect['x'] - rect['width'] <= 10, rect
     assert 0 <= viewport['height'] - rect['y'] - rect['height'] <= 6, rect
     assert page.locator('.fv-basemap-credits img').bounding_box()['height'] <= 14

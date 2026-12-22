@@ -123,7 +123,7 @@ def acquire_crop(bbox):
 
 
 def main():
-    extent = json.loads((ROOT / "data3d/meta.json").read_text())["extent"]
+    extent = json.loads((ROOT / "regions/kempsey/overview/meta.json").read_text())["extent"]
     west, south = TO_GEO.transform(extent["left"], extent["bottom"])
     east, north = TO_GEO.transform(extent["right"], extent["top"])
     bbox = (west, south, east, north)

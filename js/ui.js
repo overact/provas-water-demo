@@ -789,7 +789,7 @@ export function createUI(opts = {}) {
   });
   const mapToggle = h('button', 'fv-btn', 'Basemap');
   for (const button of [worldBtn, australiaBtn, mapToggle]) attrs(button, { type: 'button' });
-  attrs(worldBtn, { 'data-secondary': '' }); attrs(mapToggle, { 'data-secondary': '' });   // hidden on phones
+  attrs(worldBtn, { 'data-secondary': '' }); attrs(mapToggle, { 'data-secondary': '', 'data-scene-only': '' });   // hidden on phones
   attrs(mapToggle, { 'aria-pressed': !!state.showBasemap });
   australiaBtn.addEventListener('click', () => emitAction('australiaView'));
   worldBtn.addEventListener('click', () => emitAction('worldView'));
@@ -912,15 +912,39 @@ export function createUI(opts = {}) {
   attrs(legend, { 'aria-label': 'Depth legend' });
   add(legend,
     h('div', 'fv-legend-title', 'Depth'),
-    h('div', 'fv-legend-sub', 'metres · Blues')
+    h('div', 'fv-legend-sub', 'metres')
   );
+  // The legend always shows the colours of the current water style; these two buttons switch it.
+  const styleRow = h('div', 'fv-legend-style');
+  attrs(styleRow, { role: 'group', 'aria-label': 'Water colours' });
+  const styleBtns = [['Natural', false], ['Science', true]].map(([label, on]) => {
+    const b = h('button', null, label);
+    attrs(b, { type: 'button', title: on ? 'Scientific blue scale (D)' : 'Natural water colours (D)' });
+    b.addEventListener('click', () => { if (!!state.science !== on) toggle('science'); });
+    add(styleRow, b);
+    return [b, on];
+  });
+  add(legend, styleRow);
 
   const scale = h('div', 'fv-legend-scale');
   const bar = h('div', 'fv-legend-bar');
   // Exact 9 ColorBrewer Blues anchors, evenly spaced, light (0 m) at the bottom.
-  const gradient = 'linear-gradient(to top, ' +
-    BLUES.map((c, i) => c + ' ' + ((i / (BLUES.length - 1)) * 100).toFixed(3) + '%').join(', ') + ')';
-  bar.style.setProperty('--fv-ramp', gradient);
+  // Natural water: the colours main.js reads back from the water shader (js/legend-probe.js).
+  let naturalRamp = null;
+  const ramp = () => (state.science || !naturalRamp ? BLUES : naturalRamp);
+  let lastDepth = NaN;                       // depth of the selected point, for its colour swatch
+  function syncLegend() {
+    const stops = ramp().map((c, i, all) => c + ' ' + ((i / (all.length - 1)) * 100).toFixed(2) + '%').join(', ');
+    bar.style.setProperty('--fv-ramp', 'linear-gradient(to top, ' + stops + ')');
+    bar.style.setProperty('--fv-ramp-h', 'linear-gradient(to right, ' + stops + ')');
+    legend.classList.toggle('fv-legend--active', !!state.science);
+    for (const [b, on] of styleBtns) b.setAttribute('aria-pressed', String(on === !!state.science));
+    if (lastDepth > 0) qSwatch.style.setProperty('--fv-swatch', depthColour(lastDepth));
+  }
+  function depthColour(d) {
+    if (ramp() === BLUES) return bluesAt(d / rampMax);
+    return naturalRamp[Math.min(naturalRamp.length - 1, Math.floor(Math.max(0, d / rampMax) * naturalRamp.length))];
+  }
 
   // Caret showing where the last queried depth falls on the ramp.
   const legendMarker = h('div', 'fv-legend-marker');
@@ -945,7 +969,7 @@ export function createUI(opts = {}) {
     // the only part of it that grows, so a long sentence is what used to push
     // the legend past the viewport on shorter screens.
     legendFoot.textContent =
-      '> ' + rampMax.toFixed(1) + ' m shown as darkest blue';
+      'Deeper than ' + rampMax.toFixed(rampMax % 1 ? 1 : 0) + ' m: darkest colour';
   }
 
   add(scale, bar, ticks);
@@ -959,21 +983,22 @@ export function createUI(opts = {}) {
   const contextLegend = h('section', 'fv-panel fv-context-legend');
   attrs(contextLegend, { 'aria-label': 'Context layer legend' });
   add(contextLegend,
-    h('div', 'fv-context-legend-title', 'Context layers'),
-    h('div', 'fv-context-legend-sub', 'map overlay colours')
+    h('div', 'fv-context-legend-title', 'Map layers')
   );
   const contextItems = [
-    ['population', 'Population density'],
+    ['population', 'Population'],
     ['buildings', 'Buildings'],
     ['roads', 'Roads'],
     ['water', 'Water']
   ];
+  const contextRows = {};
   const contextList = h('div', 'fv-context-legend-list');
   for (const [kind, label] of contextItems) {
     const item = h('div', 'fv-context-legend-item');
     const swatch = h('span', 'fv-context-swatch fv-context-swatch--' + kind);
     attrs(swatch, { 'aria-hidden': 'true' });
     add(item, swatch, h('span', null, label));
+    contextRows[kind] = item;
     add(contextList, item);
   }
   add(contextLegend, contextList);
@@ -1225,7 +1250,7 @@ export function createUI(opts = {}) {
     ['F', 'Fly tour'],
     ['S', 'Screenshot'],
     ['W', 'Show water on / off'],
-    ['D', 'Science colouring (Blues ramp)'],
+    ['D', 'Science colours'],
     ['U', 'Hide / show the interface'],
     ['H', 'This help'],
     ['Esc', 'Close']
@@ -1406,7 +1431,7 @@ export function createUI(opts = {}) {
     ctrl.name(name).onChange((v) => {
       // lil-gui has already written state[key]; keep the mirrors in sync.
       if (key === 'waterOffset') paintOffset(v);
-      if (key === 'science') legend.classList.toggle('fv-legend--active', !!v);
+      if (key === 'science') syncLegend();
       if (key === 'showPopulation') populationLegend.hidden = !populationAvailable || !v;
       if (/^show(Buildings|Roads|OsmWater|Population)$/.test(key)) syncContextLegend();
       emitChange(key, v);
@@ -1441,7 +1466,7 @@ export function createUI(opts = {}) {
   bind(fWater, 'waveAmp', 'Wave amplitude', 0, 2, 0.05);
   bind(fWater, 'turbidity', 'Turbidity', 0.05, 5, 0.05);
   bind(fWater, 'foam', 'Shoreline foam', 0, 1, 0.05);
-  bind(fWater, 'science', 'Science colouring (Blues ramp)');
+  bind(fWater, 'science', 'Science colours');
 
   // --- display --------------------------------------------------------
   const fView = gui.addFolder('Display');
@@ -1490,7 +1515,6 @@ export function createUI(opts = {}) {
   function toggle(key) {
     const v = !state[key];
     state[key] = v;
-    if (key === 'science') legend.classList.toggle('fv-legend--active', v);
     refresh();
     emitChange(key, v);
   }
@@ -1499,6 +1523,8 @@ export function createUI(opts = {}) {
   function syncContextLegend() {
     contextLegend.hidden = !(opts.region && opts.region.context)
       || !(state.showBuildings || state.showRoads || state.showOsmWater || state.showPopulation);
+    const on = { population: state.showPopulation, buildings: state.showBuildings, roads: state.showRoads, water: state.showOsmWater };
+    for (const [kind, row] of Object.entries(contextRows)) row.hidden = !on[kind];      // only what is on the map
   }
 
   function refresh() {
@@ -1507,7 +1533,7 @@ export function createUI(opts = {}) {
       try { c.updateDisplay(); } catch (e) { /* controller destroyed */ }
     }
     paintOffset(clampOffset(state.waterOffset));
-    legend.classList.toggle('fv-legend--active', !!state.science);
+    syncLegend();
     populationLegend.hidden = !populationAvailable || !state.showPopulation;
     mapToggle.setAttribute('aria-pressed', String(!!state.showBasemap));
     if (!state.showBasemap) mapStatus.textContent = 'Basemap off';
@@ -1652,10 +1678,11 @@ export function createUI(opts = {}) {
 
     const d = q.depth;
     const wet = Number.isFinite(d) && d > 0;
+    lastDepth = wet ? d : NaN;
     qDepth.num.textContent = wet ? d.toFixed(2) : (Number.isFinite(d) ? d.toFixed(2) : DASH);
     if (wet) {
       qDry.setAttribute('hidden', '');
-      qSwatch.style.setProperty('--fv-swatch', bluesAt(d / rampMax));
+      qSwatch.style.setProperty('--fv-swatch', depthColour(d));
       // Same normalisation as the legend, so the caret lands on the same colour.
       legendMarker.style.setProperty('--fv-mk', String(Math.min(1, Math.max(0, d / rampMax))));
       legendMarker.removeAttribute('hidden');
@@ -1857,7 +1884,16 @@ export function createUI(opts = {}) {
     /** Layout zones feature modules mount into (e.g. the series timeline goes in `bc`). */
     zones: { tl: zoneTL, tr: zoneTR, bl: zoneBL, br: zoneBR, bc: zoneBC },
     /** 'map' (globe / Australia: navigation only) or 'scene' (inside a region). */
-    setMode(mode) { root.classList.toggle('fv-mode-map', mode === 'map'); },
+    setMode(mode, view = 'australia') {
+      const map = mode === 'map';
+      root.classList.toggle('fv-mode-map', map);
+      const now = (b, on) => (on ? b.setAttribute('aria-current', 'true') : b.removeAttribute('aria-current'));
+      now(worldBtn, map && view === 'world');
+      now(australiaBtn, map && view === 'australia');
+      for (const b of regionBtns) now(b, !map && b.dataset.region === opts.currentRegion);
+    },
+    /** Colours of the natural water style, shallow to deep (null keeps the previous ones). */
+    setNaturalRamp(colours) { if (colours) { naturalRamp = colours; syncLegend(); } },
     /** Show / hide the Δ water-level scrubber card (series regions start with it hidden). */
     setScrubVisible(on) { scrub.hidden = !on; },
     /** true while a pointer is holding the water-level slider (a drag in progress) */

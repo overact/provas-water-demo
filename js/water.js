@@ -1,5 +1,5 @@
 /**
- * js/water.js — Kempsey 3D Flood Viewer, flood-water ShaderMaterial  (SPEC §4)
+ * js/water.js — Kempsey 3D Flood Viewer, flood-water ShaderMaterial
  *
  * The water is drawn as one displaced grid over the whole 39.2 x 36.4 km extent, on
  * layer 1, AFTER the terrain has been blitted to the canvas.  It has no depth buffer of
@@ -24,6 +24,7 @@
  */
 
 import * as THREE from 'three';
+import { GRADE, GRADE_GLSL } from './core/grade.js';
 import { waterArrays } from './core/mesh-arrays.js';
 
 /* Dataset extent (data/meta.json). Used only as defaults. */
@@ -36,7 +37,7 @@ const DEFAULT_EH = 36414.1748046875;
 
 /**
  * A regular XZ grid covering the full extent, y = 0 (the vertex shader lifts it).
- * UV follows SPEC §1:  u = (x + EW/2)/EW,  v = (z + EH/2)/EH   (so v = 0 is NORTH).
+ * UV:  u = (x + EW/2)/EW,  v = (z + EH/2)/EH   (so v = 0 is NORTH).
  *
  * @param {number} nx  vertices along X (east)   default 768
  * @param {number} ny  vertices along Z (south)  default 713
@@ -228,6 +229,7 @@ uniform vec2  uMaskTexel;     // 1/nx, 1/ny of tHoverMask - for the body-outline
 uniform float uSaturation;
 uniform float uContrast;
 uniform float uLift;
+` + GRADE_GLSL + /* glsl */`
 uniform vec3  uSunDir;
 uniform vec3  uSunColor;
 uniform vec3  uAbsorb;        // per-metre extinction at uTurbidity = 1
@@ -499,10 +501,12 @@ void main() {
   // normal of the surface actually being drawn. Offshore only (sea): inland the 26 m
   // component is shorter than one water-mesh cell, so the vertex sheet there is aliased and
   // matching its nominal slope would be matching something that is not on screen.
+  // The exaggeration is capped, and the slope fades out once a crest is only a few pixels wide:
+  // at 16x and a regional view it otherwise turns the ocean into rows of white stripes.
   vec2 sgrad;
   swell(vWorld.xz, uTime, sea, sgrad);
   grad += sgrad * (smoothstep(0.05, 0.90, depth) * clamp(uWaveAmp, 0.0, 2.0))
-                * uVertExag * sea;
+                * min(uVertExag, 4.0) * sea * (1.0 - smoothstep(12.0, 70.0, px));
 
   vec3 N = normalize(vec3(-grad.x, 1.0, -grad.y));
   // Offshore the surface carries far more sub-pixel structure than the six resolved
@@ -711,12 +715,7 @@ void main() {
   // repeating the grade here the two diverge and every shoreline carries a faint tonal seam.
   // Same constants, same position in the chain. Applied before the science paste, which must
   // stay ungraded to keep its published hex values.
-  {
-    vec3 g = gl_FragColor.rgb;
-    float lum = dot(g, vec3(0.2126, 0.7152, 0.0722));
-    g = mix(vec3(lum), g, uSaturation);
-    gl_FragColor.rgb = clamp((g - 0.5) * uContrast + 0.5 + uLift * (1.0 - lum), 0.0, 1.0);
-  }
+  gl_FragColor.rgb = displayGrade(gl_FragColor.rgb, uSaturation, uContrast, uLift);
   // Science mode has to land on the PUBLISHED ColorBrewer hex, and no tone curve (ACES,
   // AgX, ...) is invertible in general, so bypass it instead of trying to cancel it: paste
   // the raw linear ramp back over the tone-mapped photoreal pixel here, after the tone map
@@ -746,7 +745,7 @@ export function createWaterMaterial(opts = {}) {
   const EH = Number.isFinite(grid.EH) ? grid.EH : DEFAULT_EH;
 
   // Default sun: azimuth 135 deg (from north, clockwise), elevation 32 deg, in the
-  // X = east / Z = south frame of SPEC §1.  main.js overwrites this every frame.
+  // X = east / Z = south frame.  main.js overwrites this every frame.
   const az = THREE.MathUtils.degToRad(135);
   const el = THREE.MathUtils.degToRad(32);
   const sun = new THREE.Vector3(
@@ -762,7 +761,7 @@ export function createWaterMaterial(opts = {}) {
     tWsurf: { value: tex.tWsurf || null },
     tFlags: { value: tex.tFlags || null },
     tSea: { value: tex.tSea || null },
-    // scene feedback (SPEC §3)
+    // scene feedback
     tSceneColor: { value: null },
     tSceneDepth: { value: null },
     uResolution: { value: new THREE.Vector2(1, 1) },
@@ -806,9 +805,9 @@ export function createWaterMaterial(opts = {}) {
       )
     },
     // Must mirror main.js's blit grade exactly, or terrain and water drift apart in tone.
-    uSaturation: { value: 1.22 },
-    uContrast: { value: 1.10 },
-    uLift: { value: -0.012 },
+    uSaturation: { value: GRADE.saturation },
+    uContrast: { value: GRADE.contrast },
+    uLift: { value: GRADE.lift },
     uLocalUV: { value: new THREE.Vector4(1, 1, 0, 0) },
     uGlobalUV: { value: new THREE.Vector4(1, 1, 0, 0) },
     tDetailMask: { value: null },
@@ -824,7 +823,7 @@ export function createWaterMaterial(opts = {}) {
     uniforms,
     vertexShader: VERT,
     fragmentShader: FRAG,
-    transparent: false,   // SPEC §3 — blending stays off, the shader composites itself
+    transparent: false,   // blending stays off, the shader composites itself
     depthWrite: false,
     depthTest: false,
     side: THREE.DoubleSide,

@@ -23,7 +23,7 @@ test('map and legend use the same monotonic log scale and endpoint colours', () 
 
 test('shipped WorldPop grid conserves its clipped count and stays inside the scene', () => {
   const d = JSON.parse(readFileSync(new URL('../data/layers/population_worldpop_2021.json', import.meta.url)));
-  const m = JSON.parse(readFileSync(new URL('../data3d/meta.json', import.meta.url)));
+  const m = JSON.parse(readFileSync(new URL('../regions/kempsey/overview/meta.json', import.meta.url)));
   const features = populationFeatures(d);
   assert.equal(d.year, 2021);
   assert.equal(features.length, d.stats.positiveCells);
