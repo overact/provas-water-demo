@@ -47,6 +47,10 @@
    [
     "Time series",
     " \u2014 points: ProVaS estimate with its 90% confidence interval for each satellite date; line: BOM daily gauge record (425021-425023). Hover a date to see its image."
+   ],
+   [
+    "Lake area",
+    " \u2014 the channel between Lake Pamamaroo and Lake Menindee is not counted in the storage."
    ]
   ]
  },
